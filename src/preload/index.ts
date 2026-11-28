@@ -17,6 +17,10 @@ import type {
   ModelActionInput,
   AgentInfo,
   AgentLaunchResult,
+  AgentTask,
+  AgentTaskInput,
+  AgentTaskStatus,
+  GameFlow,
   ComfyOutputFileList,
   PsdLayerImage,
   PsdLayerSheet,
@@ -174,6 +178,17 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.media.removeMany, ids),
     batches: (): Promise<MediaBatch[]> => ipcRenderer.invoke(IPC.media.batches),
     removeBatch: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.media.removeBatch, id)
+  },
+  gameDev: {
+    listFlows: (): Promise<GameFlow[]> => ipcRenderer.invoke(IPC.gameDev.flows),
+    saveFlow: (flow: GameFlow): Promise<GameFlow> => ipcRenderer.invoke(IPC.gameDev.saveFlow, flow),
+    removeFlow: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.gameDev.removeFlow, id),
+    listTasks: (): Promise<AgentTask[]> => ipcRenderer.invoke(IPC.gameDev.tasks),
+    dispatchTask: (input: AgentTaskInput): Promise<AgentTask> =>
+      ipcRenderer.invoke(IPC.gameDev.dispatchTask, input),
+    updateTaskStatus: (id: string, status: AgentTaskStatus): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke(IPC.gameDev.taskStatus, id, status),
+    removeTask: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.gameDev.removeTask, id)
   },
   agent: {
     list: (): Promise<AgentInfo[]> => ipcRenderer.invoke(IPC.agent.list),

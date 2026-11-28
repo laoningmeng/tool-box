@@ -273,6 +273,79 @@ export interface MediaBatch {
   layers: Array<{ filename: string; subfolder: string; storage?: string; label?: string }>
 }
 
+/** 游戏开发 · 流程引擎 */
+export type GameFlowNodeType = 'start' | 'task' | 'agent' | 'approval' | 'end'
+
+export interface GameFlowNodeConfig {
+  /** agent 节点：分配给哪个 Agent（id / name 来自 Agent 管理） */
+  agentId?: string
+  agentName?: string
+  /** 任务描述 / 提示词 */
+  task?: string
+  /** 补充说明 */
+  note?: string
+}
+
+export interface GameFlowNode {
+  id: string
+  type: GameFlowNodeType
+  title: string
+  x: number
+  y: number
+  config: GameFlowNodeConfig
+}
+
+export interface GameFlowEdge {
+  id: string
+  from: string
+  to: string
+}
+
+export interface GameFlow {
+  id: string
+  name: string
+  description: string
+  nodes: GameFlowNode[]
+  edges: GameFlowEdge[]
+  createdAt: string
+  updatedAt: string
+}
+
+export type AgentTaskStatus = 'pending' | 'running' | 'done'
+
+export interface AgentTask {
+  id: string
+  flowId: string
+  flowName: string
+  nodeId: string
+  nodeTitle: string
+  agentId: string
+  agentName: string
+  task: string
+  status: AgentTaskStatus
+  createdAt: string
+}
+
+export interface AgentTaskInput {
+  flowId: string
+  flowName: string
+  nodeId: string
+  nodeTitle: string
+  agentId: string
+  agentName: string
+  task: string
+}
+
+export interface GameDevApi {
+  listFlows(): Promise<GameFlow[]>
+  saveFlow(flow: GameFlow): Promise<GameFlow>
+  removeFlow(id: string): Promise<{ ok: boolean }>
+  listTasks(): Promise<AgentTask[]>
+  dispatchTask(input: AgentTaskInput): Promise<AgentTask>
+  updateTaskStatus(id: string, status: AgentTaskStatus): Promise<{ ok: boolean }>
+  removeTask(id: string): Promise<{ ok: boolean }>
+}
+
 /** Agent 管理：本机编码 Agent 的检测结果 */
 export interface AgentCliInfo {
   command: string
@@ -737,4 +810,5 @@ export interface BridgeApi {
   media: MediaApi
   spineWorkbench: SpineWorkbenchApi
   agent: AgentApi
+  gameDev: GameDevApi
 }

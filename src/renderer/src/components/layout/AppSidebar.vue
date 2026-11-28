@@ -10,6 +10,7 @@ import {
   DataBoard,
   Expand,
   FolderOpened,
+  Grid,
   Setting
 } from '@element-plus/icons-vue'
 import { useAppStore } from '@renderer/stores/app'
@@ -42,6 +43,12 @@ const navItems: NavItem[] = [
       { path: '/models', title: '模型列表' },
       { path: '/models/config', title: '配置管理' }
     ]
+  },
+  {
+    path: '/game-dev',
+    title: '游戏开发',
+    icon: Grid,
+    children: [{ path: '/game-dev/flows', title: '开发流程管理' }]
   },
   {
     path: '/agents',
@@ -82,7 +89,7 @@ const router = useRouter()
 
 const collapsed = computed(() => appStore.sidebarCollapsed)
 const activePath = computed(() => route.path)
-const expanded = ref<string[]>(['/models', '/workflow', '/spine', '/agents'])
+const expanded = ref<string[]>(['/models', '/workflow', '/spine', '/agents', '/game-dev'])
 
 function isActive(path: string): boolean {
   return activePath.value === path || activePath.value.startsWith(`${path}/`)

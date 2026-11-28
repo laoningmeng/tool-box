@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
 import type {
+  AgentTask,
   AppSettings,
   ComfyWorkflow,
+  GameFlow,
   ModelAsset,
   MediaBatch,
   MediaItem,
@@ -39,6 +41,10 @@ export interface Database {
   media: MediaItem[]
   /** 用户移除过的媒体（subfolder/filename）：同步历史时不再自动补回 */
   deletedMediaKeys: string[]
+  /** 游戏开发流程 */
+  gameFlows: GameFlow[]
+  /** 派发给 Agent 的任务 */
+  agentTasks: AgentTask[]
   /** 角色拆分批次（一次拆分的所有图层归一组） */
   mediaBatches: MediaBatch[]
 }
@@ -124,7 +130,9 @@ function seedDatabase(): Database {
     deletedBuiltinIds: [],
     media: [],
     deletedMediaKeys: [],
-    mediaBatches: []
+    mediaBatches: [],
+    gameFlows: [],
+    agentTasks: []
   }
 }
 
@@ -190,7 +198,9 @@ function mergeDefaults(raw: Partial<Database>): Database {
     deletedBuiltinIds: Array.isArray(raw.deletedBuiltinIds) ? raw.deletedBuiltinIds : [],
     media: Array.isArray(raw.media) ? (raw.media as MediaItem[]) : [],
     deletedMediaKeys: Array.isArray(raw.deletedMediaKeys) ? raw.deletedMediaKeys : [],
-    mediaBatches: Array.isArray(raw.mediaBatches) ? (raw.mediaBatches as MediaBatch[]) : []
+    mediaBatches: Array.isArray(raw.mediaBatches) ? (raw.mediaBatches as MediaBatch[]) : [],
+    gameFlows: Array.isArray(raw.gameFlows) ? (raw.gameFlows as GameFlow[]) : [],
+    agentTasks: Array.isArray(raw.agentTasks) ? (raw.agentTasks as AgentTask[]) : []
   }
 }
 

@@ -62,6 +62,18 @@ const router = createRouter({
           meta: { title: 'Spine 预览器', group: '骨骼动画' }
         },
         {
+          path: 'game-dev/flows',
+          name: 'game-dev-flows',
+          component: () => import('@renderer/views/gamedev/flows.vue'),
+          meta: { title: '开发流程管理', group: '游戏开发' }
+        },
+        {
+          path: 'game-dev/flows/:id',
+          name: 'game-dev-flow-editor',
+          component: () => import('@renderer/views/gamedev/editor.vue'),
+          meta: { title: '流程编辑器', group: '游戏开发' }
+        },
+        {
           path: 'agents',
           redirect: '/agents/dsh'
         },

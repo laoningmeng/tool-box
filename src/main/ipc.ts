@@ -62,6 +62,15 @@ import {
 } from './services/media'
 import { launchAgent, listAgents, openAgentDir } from './services/agents'
 import {
+  dispatchAgentTask,
+  listAgentTasks,
+  listGameFlows,
+  removeAgentTask,
+  removeGameFlow,
+  saveGameFlow,
+  updateAgentTaskStatus
+} from './services/gamedev'
+import {
   start as spineWorkbenchStart,
   status as spineWorkbenchStatus,
   stop as spineWorkbenchStop
@@ -87,7 +96,14 @@ import {
   testModelKey,
   updateModel
 } from './services/models'
-import type { ComfyRunRequest, ModelActionInput, WorkflowCategory } from '../shared/types'
+import type {
+  AgentTaskInput,
+  AgentTaskStatus,
+  ComfyRunRequest,
+  GameFlow,
+  ModelActionInput,
+  WorkflowCategory
+} from '../shared/types'
 
 function listResources(query: ResourceQuery): PagedResult<ResourceItem> {
   const db = getDb()
@@ -362,6 +378,15 @@ export function registerIpc(): void {
   })
 
   /* -------------------------------- ComfyUI -------------------------------- */
+  ipcMain.handle(IPC.gameDev.flows, () => listGameFlows())
+  ipcMain.handle(IPC.gameDev.saveFlow, (_event, flow: GameFlow) => saveGameFlow(flow))
+  ipcMain.handle(IPC.gameDev.removeFlow, (_event, id: string) => removeGameFlow(id))
+  ipcMain.handle(IPC.gameDev.tasks, () => listAgentTasks())
+  ipcMain.handle(IPC.gameDev.dispatchTask, (_event, input: AgentTaskInput) => dispatchAgentTask(input))
+  ipcMain.handle(IPC.gameDev.taskStatus, (_event, id: string, status: AgentTaskStatus) =>
+    updateAgentTaskStatus(id, status)
+  )
+  ipcMain.handle(IPC.gameDev.removeTask, (_event, id: string) => removeAgentTask(id))
   ipcMain.handle(IPC.agent.list, () => listAgents())
   ipcMain.handle(IPC.agent.openDir, (_event, target: string) => openAgentDir(target))
   ipcMain.handle(IPC.agent.launch, (_event, id: string) => launchAgent(id))

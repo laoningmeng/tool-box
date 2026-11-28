@@ -62,6 +62,15 @@ export const IPC = {
     runtime: 'python:runtime',
     restart: 'python:restart'
   },
+  gameDev: {
+    flows: 'game-dev:flows',
+    saveFlow: 'game-dev:save-flow',
+    removeFlow: 'game-dev:remove-flow',
+    tasks: 'game-dev:tasks',
+    dispatchTask: 'game-dev:dispatch-task',
+    taskStatus: 'game-dev:task-status',
+    removeTask: 'game-dev:remove-task'
+  },
   agent: {
     list: 'agent:list',
     openDir: 'agent:open-dir',

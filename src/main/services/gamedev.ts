@@ -1,0 +1,111 @@
+import type { AgentTask, AgentTaskInput, AgentTaskStatus, GameFlow } from '../../shared/types'
+import { getDb, now, persist } from '../store'
+import { log } from '../logger'
+
+/** 游戏开发 · 流程引擎：流程 CRUD + 派发给 Agent 的任务 */
+
+export function listGameFlows(): GameFlow[] {
+  return [...(getDb().gameFlows ?? [])].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+}
+
+function normalizeFlow(flow: GameFlow): GameFlow {
+  const name = String(flow?.name ?? '').trim().slice(0, 60)
+  if (!name) throw new Error('流程名不能为空')
+  const nodes = (Array.isArray(flow.nodes) ? flow.nodes : [])
+    .filter((node) => node && typeof node.id === 'string')
+    .map((node) => ({
+      id: String(node.id),
+      type: node.type,
+      title: String(node.title ?? '').slice(0, 80),
+      x: Math.round(Number(node.x) || 0),
+      y: Math.round(Number(node.y) || 0),
+      config: {
+        agentId: node.config?.agentId ? String(node.config.agentId).slice(0, 60) : '',
+        agentName: node.config?.agentName ? String(node.config.agentName).slice(0, 60) : '',
+        task: String(node.config?.task ?? '').slice(0, 4000),
+        note: String(node.config?.note ?? '').slice(0, 2000)
+      }
+    }))
+  const ids = new Set(nodes.map((node) => node.id))
+  const edges = (Array.isArray(flow.edges) ? flow.edges : [])
+    .filter((edge) => edge && ids.has(edge.from) && ids.has(edge.to) && edge.from !== edge.to)
+    .map((edge) => ({ id: String(edge.id), from: String(edge.from), to: String(edge.to) }))
+  return {
+    id: String(flow.id ?? ''),
+    name,
+    description: String(flow.description ?? '').slice(0, 400),
+    nodes,
+    edges,
+    createdAt: String(flow.createdAt || now()),
+    updatedAt: now()
+  }
+}
+
+export function saveGameFlow(flow: GameFlow): GameFlow {
+  const db = getDb()
+  const item = normalizeFlow(flow)
+  if (!item.id) {
+    item.id = `flow_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
+    item.createdAt = now()
+  }
+  const index = db.gameFlows.findIndex((entry) => entry.id === item.id)
+  if (index >= 0) db.gameFlows[index] = item
+  else db.gameFlows.unshift(item)
+  persist()
+  log('info', '保存开发流程', `${item.name}（${item.nodes.length} 节点 / ${item.edges.length} 连线）`)
+  return item
+}
+
+export function removeGameFlow(id: string): { ok: boolean } {
+  const db = getDb()
+  const before = db.gameFlows.length
+  db.gameFlows = db.gameFlows.filter((item) => item.id !== id)
+  if (db.gameFlows.length === before) return { ok: false }
+  persist()
+  return { ok: true }
+}
+
+export function listAgentTasks(): AgentTask[] {
+  return [...(getDb().agentTasks ?? [])].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+}
+
+export function dispatchAgentTask(input: AgentTaskInput): AgentTask {
+  const task = String(input?.task ?? '').trim()
+  if (!task) throw new Error('任务内容不能为空')
+  const agentName = String(input?.agentName ?? '').trim() || String(input?.agentId ?? 'agent')
+  const item: AgentTask = {
+    id: `atask_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    flowId: String(input.flowId ?? ''),
+    flowName: String(input.flowName ?? ''),
+    nodeId: String(input.nodeId ?? ''),
+    nodeTitle: String(input.nodeTitle ?? ''),
+    agentId: String(input.agentId ?? ''),
+    agentName,
+    task: task.slice(0, 8000),
+    status: 'pending',
+    createdAt: now()
+  }
+  getDb().agentTasks.unshift(item)
+  if (getDb().agentTasks.length > 500) getDb().agentTasks = getDb().agentTasks.slice(0, 500)
+  persist()
+  log('info', '派发 Agent 任务', `${agentName} · ${item.nodeTitle || item.task.slice(0, 20)}`)
+  return item
+}
+
+export function updateAgentTaskStatus(id: string, status: AgentTaskStatus): { ok: boolean } {
+  const db = getDb()
+  const item = db.agentTasks.find((entry) => entry.id === id)
+  if (!item) return { ok: false }
+  item.status = status
+  persist()
+  return { ok: true }
+}
+
+export function removeAgentTask(id: string): { ok: boolean } {
+  const db = getDb()
+  const before = db.agentTasks.length
+  db.agentTasks = db.agentTasks.filter((item) => item.id !== id)
+  if (db.agentTasks.length === before) return { ok: false }
+  persist()
+  return { ok: true }
+}
