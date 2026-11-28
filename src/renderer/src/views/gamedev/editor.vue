@@ -173,12 +173,21 @@ const NODE_DEFS: NodeDef[] = [
   },
   {
     type: 'image',
-    label: '图片',
+    label: '图片加载',
     color: '#06b6d4',
-    desc: '选一张图预览 / 保存（媒体库 / 本地 / URL）',
+    desc: '从媒体库 / 本地 / URL 读取一张图片，供下游使用',
     group: '工具',
-    outputs: [{ port: 'out', label: '下一步' }],
+    outputs: [{ port: 'out', label: '图片' }],
     defaults: { imageKind: 'media', imageRef: '', imageName: '' }
+  },
+  {
+    type: 'imagesave',
+    label: '图片保存',
+    color: '#0284c7',
+    desc: '汇总上游图片（支持多张预览）保存到目录，并传给下游',
+    group: '工具',
+    outputs: [{ port: 'out', label: '图片序列' }],
+    defaults: { imageSaveDir: '', imageSavePrefix: 'img' }
   },
   {
     type: 'upload',
@@ -302,6 +311,13 @@ const framesResults = ref<Record<string, { count: number; dir: string; files: st
 const framesPreviews = ref<Record<string, string[]>>({})
 const framesLoading = ref(false)
 const batchProgress = ref<Record<string, { done: number; total: number; failed: number }>>({})
+const batchImagePaths = ref<Record<string, string[]>>({})
+const imageSaveResults = ref<Record<string, { paths: string[]; dir: string }>>({})
+const imageSavePreviews = ref<Record<string, string[]>>({})
+const savePreviewVisible = ref(false)
+const savePreviewNodeId = ref('')
+const savePreviewIndex = ref(0)
+const savePreviewImages = ref<Array<{ name: string; dataUrl: string }>>([])
 const framePreviewVisible = ref(false)
 const framePreviewNodeId = ref('')
 const framePreviewImages = ref<Array<{ name: string; dataUrl: string }>>([])
@@ -888,6 +904,18 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
               ? '本地文件'
               : '远程 URL'
       }
+    case 'imagesave': {
+      const result = imageSaveResults.value[node.id]
+      const count = result?.paths.length ?? 0
+      return {
+        title: count ? `已保存 ${count} 张` : '图片保存',
+        sub: count
+          ? '点击卡片预览'
+          : node.config.imageSaveDir
+            ? '已设置输出目录'
+            : '（未设置输出目录）'
+      }
+    }
     case 'image':
       return {
         title: node.config.imageName || '未选择图片',
@@ -1052,7 +1080,9 @@ function framesSourceNode(node: GameFlowNode): GameFlowNode | null {
 
 /** 能作为 ComfyUI 图片入参的上游节点（图片 / 文件上传） */
 function imageInputNodes(node: GameFlowNode): GameFlowNode[] {
-  return incomingNodes(node).filter((item) => item.type === 'image' || item.type === 'upload')
+  return incomingNodes(node).filter(
+    (item) => item.type === 'image' || item.type === 'upload' || item.type === 'imagesave'
+  )
 }
 
 /** 收集上游连线节点提供的参考图，上传到 ComfyUI input，返回文件名列表 */
@@ -1081,6 +1111,14 @@ async function collectUpstreamImages(node: GameFlowNode): Promise<string[]> {
       }
       if (result.ok && result.name) names.push(result.name)
       else runLog.value.push(`    ✗ ${result.error || '上传失败'}`)
+    } else if (source.type === 'imagesave') {
+      const saved = imageSaveResults.value[source.id]
+      const paths = saved?.paths ?? []
+      for (const imagePath of paths.slice(0, 4)) {
+        const result = await window.api.comfy.uploadPath(imagePath)
+        if (result.ok && result.name) names.push(result.name)
+        else runLog.value.push(`    ✗ ${result.error || '上传失败'}`)
+      }
     } else if (source.type === 'upload') {
       const imageFiles = (source.config.files ?? []).filter((file) =>
         /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name || file.path)
@@ -1372,6 +1410,16 @@ async function batchInputFrames(node: GameFlowNode): Promise<Array<{ path: strin
       if (listed.length) return listed.map((file) => ({ path: file.path, name: file.name }))
     }
   }
+  const saveNode = incomingNodes(node).find((item) => item.type === 'imagesave')
+  if (saveNode) {
+    const saved = imageSaveResults.value[saveNode.id]
+    if (saved?.paths.length) {
+      return saved.paths.map((imagePath) => ({
+        path: imagePath,
+        name: imagePath.split(/[\\/]/).pop() ?? 'image.png'
+      }))
+    }
+  }
   if (framesNode) return []
   const sourceDir = (node.config.batchSourceDir ?? '').trim()
   if (sourceDir) {
@@ -1452,8 +1500,15 @@ async function runBatchComfyNode(node: GameFlowNode): Promise<void> {
               targetDir: outputDir,
               fileName: `${cfg.batchPrefix || 'result'}_${stem}.${ext}`
             })
-            if (saved.ok) runLog.value.push(`    ✓ ${saved.path}`)
-            else runLog.value.push(`    ! 保存失败：${saved.error || ''}`)
+            if (saved.ok) {
+              runLog.value.push(`    ✓ ${saved.path}`)
+              batchImagePaths.value = {
+                ...batchImagePaths.value,
+                [node.id]: [...(batchImagePaths.value[node.id] ?? []), saved.path as string]
+              }
+            } else {
+              runLog.value.push(`    ! 保存失败：${saved.error || ''}`)
+            }
           } else {
             runLog.value.push(`    ✓ 完成：${output?.filename ?? '无输出文件'}`)
           }
@@ -1558,6 +1613,134 @@ async function saveVideoAs(node?: GameFlowNode): Promise<void> {
   })
   if (result.ok) ElMessage.success(`已保存：${result.path}`)
   else if (!result.canceled) ElMessage.error(result.error || '保存失败')
+}
+
+/** 汇总上游节点的图片：图片加载 / 抽帧 / 批量处理 / 图片保存 */
+async function collectUpstreamImageData(node: GameFlowNode): Promise<Array<{ name: string; dataUrl: string }>> {
+  const images: Array<{ name: string; dataUrl: string }> = []
+  for (const source of incomingNodes(node)) {
+    if (source.type === 'image') {
+      const kind = source.config.imageKind ?? 'media'
+      const ref = source.config.imageRef ?? ''
+      if (!ref) continue
+      const resolved = await window.api.gameDev.resolveImage({ kind, ref })
+      if (resolved.ok && resolved.dataUrl) {
+        images.push({
+          name: resolved.name || source.config.imageName || 'image.png',
+          dataUrl: resolved.dataUrl
+        })
+      }
+      continue
+    }
+    if (source.type === 'frames') {
+      const frames = framesResults.value[source.id]
+      for (const framePath of frames?.files ?? []) {
+        const resolved = await window.api.gameDev.resolveImage({ kind: 'file', ref: framePath })
+        if (resolved.ok && resolved.dataUrl) {
+          images.push({
+            name: resolved.name || framePath.split(/[\\/]/).pop() || 'frame.png',
+            dataUrl: resolved.dataUrl
+          })
+        }
+      }
+      continue
+    }
+    if (source.type === 'batchcomfy') {
+      for (const imagePath of batchImagePaths.value[source.id] ?? []) {
+        const resolved = await window.api.gameDev.resolveImage({ kind: 'file', ref: imagePath })
+        if (resolved.ok && resolved.dataUrl) {
+          images.push({
+            name: resolved.name || imagePath.split(/[\\/]/).pop() || 'image.png',
+            dataUrl: resolved.dataUrl
+          })
+        }
+      }
+      continue
+    }
+    if (source.type === 'imagesave') {
+      for (const imagePath of imageSaveResults.value[source.id]?.paths ?? []) {
+        const resolved = await window.api.gameDev.resolveImage({ kind: 'file', ref: imagePath })
+        if (resolved.ok && resolved.dataUrl) {
+          images.push({
+            name: resolved.name || imagePath.split(/[\\/]/).pop() || 'image.png',
+            dataUrl: resolved.dataUrl
+          })
+        }
+      }
+    }
+  }
+  return images
+}
+
+function syncImageSavePreviews(nodeId: string): void {
+  const result = imageSaveResults.value[nodeId]
+  if (!result) return
+  void (async () => {
+    const previews: string[] = []
+    for (const imagePath of result.paths.slice(0, 60)) {
+      const resolved = await window.api.gameDev.resolveImage({ kind: 'file', ref: imagePath })
+      if (resolved.ok && resolved.dataUrl) previews.push(resolved.dataUrl)
+    }
+    imageSavePreviews.value = { ...imageSavePreviews.value, [nodeId]: previews }
+  })()
+}
+
+async function runImageSaveNode(node: GameFlowNode): Promise<void> {
+  const images = await collectUpstreamImageData(node)
+  if (!images.length) {
+    runLog.value.push('  ✗ 图片保存：没有上游图片（连图片加载 / 抽帧 / 批量处理 / 图片保存节点）')
+    return
+  }
+  const dir = (node.config.imageSaveDir ?? '').trim()
+  const prefix = (node.config.imageSavePrefix || 'img').replace(/[\\/:*?"<>|]/g, '_')
+  const paths: string[] = []
+  if (!dir) {
+    runLog.value.push(`  · 图片保存：共 ${images.length} 张，未设置输出目录（仅预览 / 传递给下游，不落盘）`)
+    imageSaveResults.value = { ...imageSaveResults.value, [node.id]: { paths: [], dir: '' } }
+    imageSavePreviews.value = {
+      ...imageSavePreviews.value,
+      [node.id]: images.slice(0, 60).map((item) => item.dataUrl)
+    }
+    return
+  }
+  runLog.value.push(`  · 图片保存：${images.length} 张 → ${dir}`)
+  for (let index = 0; index < images.length; index += 1) {
+    const image = images[index]
+    const extMatch = image.dataUrl.match(/^data:image\/([a-z+]+)/i)
+    const ext = extMatch?.[1] === 'jpeg' ? 'jpg' : extMatch?.[1] || 'png'
+    const saved = await window.api.gameDev.saveImageTo({
+      dataUrl: image.dataUrl,
+      targetDir: dir,
+      fileName: `${prefix}_${String(index).padStart(3, '0')}.${ext}`
+    })
+    if (saved.ok && saved.path) {
+      paths.push(saved.path)
+      runLog.value.push(`    ✓ ${saved.path}`)
+    } else {
+      runLog.value.push(`    ! 第 ${index + 1} 张保存失败：${saved.error || ''}`)
+    }
+  }
+  imageSaveResults.value = { ...imageSaveResults.value, [node.id]: { paths, dir } }
+  syncImageSavePreviews(node.id)
+  runLog.value.push(`  ✓ 图片保存完成：${paths.length}/${images.length} 张`)
+}
+
+async function openImageSavePreview(node: GameFlowNode): Promise<void> {
+  const result = imageSaveResults.value[node.id]
+  const images = imageSavePreviews.value[node.id] ?? []
+  if (!result || !images.length) {
+    ElMessage.warning('还没有可预览的图片，先运行一次流程')
+    return
+  }
+  savePreviewNodeId.value = node.id
+  savePreviewImages.value = result.paths
+    .map((imagePath, index) => ({
+      name: imagePath.split(/[\\/]/).pop() || `image_${index}.png`,
+      dataUrl: images[index] ?? ''
+    }))
+    .filter((item) => item.dataUrl)
+  savePreviewIndex.value = 0
+  savePreviewVisible.value = true
 }
 
 async function pickUploadFiles(node: GameFlowNode): Promise<void> {
@@ -1774,6 +1957,9 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       break
     case 'batchcomfy':
       await runBatchComfyNode(node)
+      break
+    case 'imagesave':
+      await runImageSaveNode(node)
       break
     case 'video': {
       runLog.value.push(
@@ -2200,6 +2386,16 @@ onBeforeUnmount(() => {
                 <span v-if="runningNodeId === node.id" class="node__run-badge">运行中</span>
               </header>
               <div class="node__body">
+                <img
+                  v-if="node.type === 'imagesave' && imageSavePreviews[node.id]?.length && showNodePreview(node)"
+                  :src="imageSavePreviews[node.id][0]"
+                  class="node__thumb"
+                  :style="{ height: `${nodePreviewHeight(node)}px` }"
+                  alt=""
+                  title="点击预览所有图片"
+                  @pointerdown.stop
+                  @click.stop="openImageSavePreview(node)"
+                />
                 <img
                   v-if="node.type === 'image' && imagePreviews[node.id] && showNodePreview(node)"
                   :src="imagePreviews[node.id].dataUrl"
@@ -2723,6 +2919,57 @@ onBeforeUnmount(() => {
                   </p>
                 </template>
 
+                <template v-else-if="selectedNode.type === 'imagesave'">
+                  <el-form-item label="上游图片">
+                    <div class="frames-source">
+                      <span v-if="incomingNodes(selectedNode).length" class="text-muted">
+                        {{ incomingNodes(selectedNode).map((item) => `${typeDef(item.type).label}「${item.title}」`).join('、') }}
+                      </span>
+                      <span v-else class="text-muted">
+                        把「图片加载 / 抽帧 / 批量处理 / 图片保存」节点连到本节点，汇总它们的图片
+                      </span>
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="保存位置（目录）">
+                    <el-input
+                      v-model="selectedNode.config.imageSaveDir"
+                      placeholder="例如：D:/project/assets/final（运行到此节点自动保存）"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="文件名前缀">
+                    <el-input v-model="selectedNode.config.imageSavePrefix" placeholder="img" @input="markDirty" />
+                  </el-form-item>
+                  <el-button
+                    v-if="imageSaveResults[selectedNode.id]?.paths.length"
+                    size="small"
+                    type="primary"
+                    plain
+                    @click="openImageSavePreview(selectedNode)"
+                  >
+                    预览全部（{{ imageSaveResults[selectedNode.id].paths.length }} 张）
+                  </el-button>
+                  <div v-if="imageSaveResults[selectedNode.id]" class="frames-result">
+                    <div class="frames-result__head">
+                      <strong>已保存 {{ imageSaveResults[selectedNode.id].paths.length }} 张</strong>
+                      <span class="text-muted mono">{{ imageSaveResults[selectedNode.id].dir || '（未设置目录）' }}</span>
+                    </div>
+                    <div v-if="imageSavePreviews[selectedNode.id]?.length" class="frames-strip">
+                      <img
+                        v-for="(src, index) in imageSavePreviews[selectedNode.id].slice(0, 6)"
+                        :key="index"
+                        :src="src"
+                        alt=""
+                        @click="openImageSavePreview(selectedNode)"
+                      />
+                    </div>
+                  </div>
+                  <p v-else class="agent-hint">
+                    运行到这个节点会把上游的所有图片保存到指定目录（前缀_序号.png），并作为「图片序列」输出给下游
+                    ComfyUI / 批量处理节点。
+                  </p>
+                </template>
+
                 <template v-else-if="selectedNode.type === 'image'">
                   <el-form-item label="图片来源">
                     <el-radio-group
@@ -2983,6 +3230,9 @@ onBeforeUnmount(() => {
                       <span class="comfy-input-row__name">{{ source.title }}</span>
                       <span class="comfy-input-row__info">
                         <template v-if="source.type === 'image'">1 张图</template>
+                        <template v-else-if="source.type === 'imagesave'">
+                          {{ imageSaveResults[source.id]?.paths.length ?? 0 }} 张图
+                        </template>
                         <template v-else-if="source.type === 'upload'">
                           {{ (source.config.files ?? []).length }} 个文件
                         </template>
@@ -3113,6 +3363,50 @@ onBeforeUnmount(() => {
       </div>
       <template #footer>
         <el-button @click="closeFramesPreview">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="savePreviewVisible" title="图片预览" width="860px" append-to-body>
+      <div v-if="savePreviewImages.length" class="frames-preview">
+        <div
+          class="frames-preview__stage"
+          @click="savePreviewIndex = (savePreviewIndex + 1) % savePreviewImages.length"
+        >
+          <img :src="savePreviewImages[savePreviewIndex].dataUrl" alt="image" />
+          <span class="frames-preview__badge">{{ savePreviewIndex + 1 }} / {{ savePreviewImages.length }}</span>
+        </div>
+        <div class="frames-preview__controls">
+          <el-button
+            size="small"
+            @click="savePreviewIndex = (savePreviewIndex - 1 + savePreviewImages.length) % savePreviewImages.length"
+          >
+            上一张
+          </el-button>
+          <el-button
+            size="small"
+            @click="savePreviewIndex = (savePreviewIndex + 1) % savePreviewImages.length"
+          >
+            下一张
+          </el-button>
+          <span class="text-muted mono frames-preview__name">{{ savePreviewImages[savePreviewIndex].name }}</span>
+        </div>
+        <div class="frames-preview__strip">
+          <img
+            v-for="(image, index) in savePreviewImages"
+            :key="image.name + index"
+            :src="image.dataUrl"
+            :class="{ 'is-active': index === savePreviewIndex }"
+            alt=""
+            @click="savePreviewIndex = index"
+          />
+        </div>
+        <p class="text-muted frames-preview__hint">
+          点击大图切下一张，或点下方缩略图跳转；共 {{ savePreviewImages.length }} 张。
+        </p>
+      </div>
+      <el-empty v-else description="还没有可预览的图片" :image-size="60" />
+      <template #footer>
+        <el-button @click="savePreviewVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 

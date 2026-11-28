@@ -286,6 +286,7 @@ export type GameFlowNodeType =
   | 'comfy'
   | 'llm'
   | 'image'
+  | 'imagesave'
   | 'upload'
   | 'video'
   | 'frames'
@@ -366,6 +367,9 @@ export interface GameFlowNodeConfig {
   batchSourceDir?: string
   /** batchcomfy：单张耗时较长时的轮询上限（秒） */
   batchTimeoutSec?: number
+  /** imagesave：图片保存目录 / 文件名前缀 */
+  imageSaveDir?: string
+  imageSavePrefix?: string
 }
 
 export interface GameFlowNode {

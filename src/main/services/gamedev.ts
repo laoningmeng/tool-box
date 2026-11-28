@@ -97,7 +97,9 @@ function normalizeFlow(flow: GameFlow): GameFlow {
         batchTimeoutSec: Math.max(
           10,
           Math.min(1800, Math.round(Number(node.config?.batchTimeoutSec) || 240))
-        )
+        ),
+        imageSaveDir: String(node.config?.imageSaveDir ?? '').slice(0, 1000),
+        imageSavePrefix: String(node.config?.imageSavePrefix ?? 'img').slice(0, 60)
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))
