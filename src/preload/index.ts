@@ -284,7 +284,9 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.agent.runTask, input),
     dshCliStatus: (): Promise<DshCliStatus> => ipcRenderer.invoke(IPC.agent.dshCliStatus),
     saveDshApiKey: (apiKey: string): Promise<DshCliStatus> =>
-      ipcRenderer.invoke(IPC.agent.saveDshApiKey, apiKey)
+      ipcRenderer.invoke(IPC.agent.saveDshApiKey, apiKey),
+    pushDshChat: (input: { text: string; submit?: boolean }): Promise<{ ok: boolean; message?: string }> =>
+      ipcRenderer.invoke(IPC.agent.pushDshChat, input)
   },
   spineWorkbench: {
     status: (): Promise<SpineWorkbenchStatus> => ipcRenderer.invoke(IPC.spineWorkbench.status),

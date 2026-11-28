@@ -64,6 +64,7 @@ import {
 } from './services/media'
 import { launchAgent, listAgents, openAgentDir, runAgent } from './services/agents'
 import { getDshCliStatus, saveDshApiKey } from './services/dsh-cli'
+import { pushToDshChat } from './services/dsh-chat'
 import { runHttpRequest } from './services/gamedev-http'
 import { runRemoteComfy } from './services/gamedev-comfy'
 import { getLlmConfigView, llmChat, saveLlmConfig } from './services/llm'
@@ -470,6 +471,10 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.agent.runTask, (_event, input: AgentRunInput) => runAgent(input))
   ipcMain.handle(IPC.agent.dshCliStatus, () => getDshCliStatus())
   ipcMain.handle(IPC.agent.saveDshApiKey, (_event, apiKey: string) => saveDshApiKey(apiKey))
+  ipcMain.handle(
+    IPC.agent.pushDshChat,
+    (_event, input: { text: string; submit?: boolean }) => pushToDshChat(input)
+  )
   ipcMain.handle(IPC.spineWorkbench.status, () => spineWorkbenchStatus())
   ipcMain.handle(IPC.spineWorkbench.start, () => spineWorkbenchStart())
   ipcMain.handle(IPC.spineWorkbench.stop, () => spineWorkbenchStop())

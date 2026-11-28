@@ -1971,6 +1971,17 @@ async function openImageSavePreview(node: GameFlowNode): Promise<void> {
   savePreviewVisible.value = true
 }
 
+async function pushAgentTaskToChat(node: GameFlowNode): Promise<void> {
+  const text = (node.config.task || '').trim()
+  if (!text) {
+    ElMessage.warning('先填写任务内容')
+    return
+  }
+  const result = await window.api.agent.pushDshChat({ text, submit: true })
+  if (result.ok) ElMessage.success(result.message || '已发送到 DSH 对话')
+  else ElMessage.warning(result.message || '发送失败')
+}
+
 async function pickUploadFiles(node: GameFlowNode): Promise<void> {
   const result = await window.api.gameDev.pickFiles()
   if (!result.ok) {
@@ -2893,6 +2904,16 @@ onBeforeUnmount(() => {
                       />
                     </el-select>
                   </el-form-item>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    plain
+                    style="margin-bottom: 10px"
+                    :disabled="!selectedNode.config.task"
+                    @click="pushAgentTaskToChat(selectedNode)"
+                  >
+                    复制并切到 DSH 对话
+                  </el-button>
                   <el-form-item label="工作目录（可选）">
                     <el-input
                       v-model="selectedNode.config.agentCwd"

@@ -95,6 +95,12 @@ async function setTaskStatus(task: AgentTask, status: AgentTask['status']): Prom
   await loadTasks()
 }
 
+async function pushTaskToChat(task: AgentTask): Promise<void> {
+  const result = await window.api.agent.pushDshChat({ text: task.task, submit: true })
+  if (result.ok) ElMessage.success(result.message || '已发送到 DSH 对话')
+  else ElMessage.warning(result.message || '发送失败')
+}
+
 async function removeTask(task: AgentTask): Promise<void> {
   await window.api.gameDev.removeTask(task.id)
   await loadTasks()
@@ -339,7 +345,7 @@ onBeforeUnmount(() => {
             每次任务启动一个独立会话执行并回传结果。这里的 API Key 仅用于 <code>dsh headless</code> / API Key 模式兜底，
             写入会保存到本应用 LLM 配置（加密存储）。
             当前桌面会话：<code>{{ dshStatus?.sessionId || '未检测到' }}</code>（正在被桌面窗口占用，ACP 无法并发写入，
-            因此任务会在同级新会话执行）。
+            因此任务会在同级新会话执行）。任务卡上的「复制并切到 DSH」会把任务放进剪贴板并激活 DSH 窗口，Ctrl+V 回车即可发进当前对话。
           </p>
         </div>
       </section>
@@ -368,6 +374,9 @@ onBeforeUnmount(() => {
               <p class="agent-task__text">{{ task.task }}</p>
               <pre v-if="task.message" class="agent-task__msg">{{ task.message }}</pre>
               <div class="agent-task__actions">
+                <el-button v-if="agentId === 'dsh'" size="small" type="primary" link @click="pushTaskToChat(task)">
+                  复制并切到 DSH
+                </el-button>
                 <el-button v-if="task.status !== 'done'" size="small" type="success" link @click="setTaskStatus(task, 'done')">
                   标记完成
                 </el-button>

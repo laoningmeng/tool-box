@@ -746,6 +746,8 @@ export interface AgentApi {
   dshCliStatus(): Promise<DshCliStatus>
   /** 写入 DSH CLI 使用的 DeepSeek API Key（自动备份 credentials 文件） */
   saveDshApiKey(apiKey: string): Promise<DshCliStatus>
+  /** 把任务文本推送到正在运行的 DSH 桌面对话（激活窗口 + 粘贴 + 回车） */
+  pushDshChat(input: { text: string; submit?: boolean }): Promise<{ ok: boolean; message?: string }>
 }
 
 /** Spine 美术工作台（sidecar 服务）状态 */
