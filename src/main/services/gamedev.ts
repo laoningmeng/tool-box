@@ -85,7 +85,19 @@ function normalizeFlow(flow: GameFlow): GameFlow {
           1,
           Math.min(2000, Math.round(Number(node.config?.frameMaxFrames) || 60))
         ),
-        frameFilePath: String(node.config?.frameFilePath ?? '').slice(0, 1000)
+        frameFilePath: String(node.config?.frameFilePath ?? '').slice(0, 1000),
+        batchOutputDir: String(node.config?.batchOutputDir ?? '').slice(0, 1000),
+        batchPrefix: String(node.config?.batchPrefix ?? 'result').slice(0, 60),
+        batchMaxFrames: Math.max(
+          1,
+          Math.min(500, Math.round(Number(node.config?.batchMaxFrames) || 30))
+        ),
+        batchDelayMs: Math.max(0, Math.min(10000, Math.round(Number(node.config?.batchDelayMs) || 300))),
+        batchSourceDir: String(node.config?.batchSourceDir ?? '').slice(0, 1000),
+        batchTimeoutSec: Math.max(
+          10,
+          Math.min(1800, Math.round(Number(node.config?.batchTimeoutSec) || 240))
+        )
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

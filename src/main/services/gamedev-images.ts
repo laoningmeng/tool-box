@@ -2,6 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { BrowserWindow, dialog } from 'electron'
 import type {
+  GameFlowFile,
+  GameImageSaveToInput,
+  GameImageSaveToResult,
   GameImagePickResult,
   GameImageResolveInput,
   GameImageResolveResult,
@@ -95,6 +98,43 @@ export async function resolveImage(input: GameImageResolveInput): Promise<GameIm
   } catch (error) {
     return { ok: false, error: (error as Error).message }
   }
+}
+
+/** 直接写到指定目录（不弹对话框），同名自动加时间后缀 */
+export function saveImageTo(input: GameImageSaveToInput): GameImageSaveToResult {
+  const dataUrl = String(input?.dataUrl ?? '')
+  const targetDir = String(input?.targetDir ?? '').trim()
+  if (!dataUrl.startsWith('data:image/')) return { ok: false, error: '没有可保存的图片数据' }
+  if (!targetDir) return { ok: false, error: '还没有设置输出目录' }
+  try {
+    fs.mkdirSync(targetDir, { recursive: true })
+    const baseName = String(input.fileName || 'image.png').replace(/[\\/:*?"<>|]/g, '_')
+    const ext = path.extname(baseName) || '.png'
+    const stem = path.basename(baseName, ext)
+    let target = path.join(targetDir, baseName)
+    if (fs.existsSync(target)) {
+      target = path.join(targetDir, `${stem}_${Date.now().toString(36)}${ext}`)
+    }
+    const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+    fs.writeFileSync(target, Buffer.from(base64, 'base64'))
+    return { ok: true, path: target }
+  } catch (error) {
+    return { ok: false, error: (error as Error).message }
+  }
+}
+
+/** 列出目录里的图片（批量处理图片序列） */
+export function listImageFiles(dir: string): GameFlowFile[] {
+  const target = String(dir ?? '').trim()
+  if (!target || !fs.existsSync(target)) return []
+  return fs
+    .readdirSync(target)
+    .filter((file) => /\.(png|jpe?g|webp|bmp)$/i.test(file))
+    .sort()
+    .map((file) => {
+      const full = path.join(target, file)
+      return { path: full, name: file, size: fs.statSync(full).size }
+    })
 }
 
 export async function saveImage(

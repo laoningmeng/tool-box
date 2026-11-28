@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -128,6 +128,24 @@ const NODE_DEFS: NodeDef[] = [
     group: '集成',
     outputs: [{ port: 'out', label: '下一步' }],
     defaults: { server: '', tool: '', args: '' }
+  },
+  {
+    type: 'batchcomfy',
+    label: '批量处理',
+    color: '#0d9488',
+    desc: '对抽帧图片序列批量跑 ComfyUI 工作流（去背景 / 拆分等）',
+    group: '集成',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: {
+      workflowId: '',
+      workflowName: '',
+      batchOutputDir: '',
+      batchPrefix: 'result',
+      batchMaxFrames: 30,
+      batchDelayMs: 300,
+      batchSourceDir: '',
+      batchTimeoutSec: 240
+    }
   },
   {
     type: 'llm',
@@ -275,6 +293,7 @@ const ffmpegStatus = ref<GameFfmpegStatus | null>(null)
 const framesResults = ref<Record<string, { count: number; dir: string; files: string[] }>>({})
 const framesPreviews = ref<Record<string, string[]>>({})
 const framesLoading = ref(false)
+const batchProgress = ref<Record<string, { done: number; total: number; failed: number }>>({})
 const framePreviewVisible = ref(false)
 const framePreviewNodeId = ref('')
 const framePreviewImages = ref<Array<{ name: string; dataUrl: string }>>([])
@@ -794,6 +813,15 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
         title: `${(config.files ?? []).length} 个文件`,
         sub: config.targetDir || (config.files ?? []).map((f) => f.name).slice(0, 2).join('、') || '（还没选文件）'
       }
+    case 'batchcomfy': {
+      const progress = batchProgress.value[node.id]
+      return {
+        title: config.workflowName || '未选择工作流',
+        sub: progress
+          ? `进度 ${progress.done}/${progress.total}${progress.failed ? ` · 失败 ${progress.failed}` : ''}`
+          : config.batchOutputDir || '（批量处理上游图片序列）'
+      }
+    }
     case 'frames': {
       const result = framesResults.value[node.id]
       return {
@@ -1253,6 +1281,123 @@ function closeFramesPreview(): void {
   framePreviewVisible.value = false
 }
 
+/** 批量处理节点的上游帧来源：优先用上游抽帧节点本次运行的帧，否则读它的输出目录 */
+async function batchInputFrames(node: GameFlowNode): Promise<Array<{ path: string; name: string }>> {
+  const framesNode = incomingNodes(node).find((item) => item.type === 'frames')
+  if (framesNode) {
+    const result = framesResults.value[framesNode.id]
+    if (result?.files.length) {
+      return result.files.map((filePath) => ({
+        path: filePath,
+        name: filePath.split(/[\\/]/).pop() ?? 'frame.png'
+      }))
+    }
+    if (framesNode.config.frameOutputDir) {
+      const listed = await window.api.gameDev.listImages(framesNode.config.frameOutputDir)
+      if (listed.length) return listed.map((file) => ({ path: file.path, name: file.name }))
+    }
+  }
+  const sourceDir = (node.config.batchSourceDir ?? '').trim()
+  if (sourceDir) {
+    const listed = await window.api.gameDev.listImages(sourceDir)
+    return listed.map((file) => ({ path: file.path, name: file.name }))
+  }
+  return []
+}
+
+async function runBatchComfyNode(node: GameFlowNode): Promise<void> {
+  const cfg = node.config
+  const workflowId = cfg.workflowId ?? ''
+  if (!workflowId) {
+    runLog.value.push('  ✗ 批量处理：还没选工作流')
+    return
+  }
+  const frames = await batchInputFrames(node)
+  if (!frames.length) {
+    runLog.value.push('  ✗ 批量处理：没有输入图片序列（把「抽帧」节点连到本节点，或填图片目录）')
+    return
+  }
+  const outputDir = (cfg.batchOutputDir ?? '').trim()
+  const limit = Math.max(1, Math.min(500, Math.round(cfg.batchMaxFrames ?? 30)))
+  const targets = frames.slice(0, limit)
+  runLog.value.push(
+    `  · 批量处理：${targets.length}/${frames.length} 张 → 工作流「${cfg.workflowName || workflowId}」`
+  )
+  if (outputDir) runLog.value.push(`  · 输出目录：${outputDir}`)
+  batchProgress.value = { ...batchProgress.value, [node.id]: { done: 0, total: targets.length, failed: 0 } }
+  let done = 0
+  let failed = 0
+  const delay = Math.max(0, Math.min(10000, cfg.batchDelayMs ?? 300))
+  const timeoutMs = Math.max(10000, Math.min(1800000, (cfg.batchTimeoutSec ?? 240) * 1000))
+  for (let index = 0; index < targets.length; index += 1) {
+    const frame = targets[index]
+    const label = `[${index + 1}/${targets.length}] ${frame.name}`
+    runLog.value.push(`  → ${label} 上传中…`)
+    try {
+      const uploaded = await window.api.comfy.uploadPath(frame.path)
+      if (!uploaded.ok || !uploaded.name) throw new Error(uploaded.error || '上传失败')
+      runLog.value.push(`    · 已上传为 ${uploaded.name}`)
+      const { jobId } = await window.api.comfy.run({
+        workflowId,
+        inputs: { images: [uploaded.name] }
+      })
+      const deadline = Date.now() + timeoutMs
+      let finished = false
+      let lastProgress = -1
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+        const job = await window.api.comfy.job(jobId)
+        if (!job) continue
+        const percent = Math.round((job.progress ?? 0) * 100)
+        if (percent >= 0 && Math.abs(percent - lastProgress) >= 10) {
+          lastProgress = percent
+          runLog.value.push(`    · 进度 ${percent}%`)
+        }
+        if (job.status === 'success') {
+          const output = (job.outputs ?? [])[0]
+          if (output && outputDir) {
+            const image = await window.api.comfy.output(
+              output.filename,
+              output.subfolder ?? '',
+              output.storage || 'output'
+            )
+            const ext = output.filename.toLowerCase().endsWith('.jpg') ? 'jpg' : 'png'
+            const stem = frame.name.replace(/\.[^.]+$/, '')
+            const saved = await window.api.gameDev.saveImageTo({
+              dataUrl: image.dataUrl,
+              targetDir: outputDir,
+              fileName: `${cfg.batchPrefix || 'result'}_${stem}.${ext}`
+            })
+            if (saved.ok) runLog.value.push(`    ✓ ${saved.path}`)
+            else runLog.value.push(`    ! 保存失败：${saved.error || ''}`)
+          } else {
+            runLog.value.push(`    ✓ 完成：${output?.filename ?? '无输出文件'}`)
+          }
+          finished = true
+          done += 1
+          break
+        }
+        if (job.status === 'failed' || job.status === 'canceled') {
+          throw new Error(job.message || job.status)
+        }
+      }
+      if (!finished) {
+        await window.api.comfy.cancel(jobId).catch(() => null)
+        throw new Error('等待 ComfyUI 超时（已取消该任务）')
+      }
+    } catch (error) {
+      failed += 1
+      runLog.value.push(`    ✗ ${label} 失败：${(error as Error).message}`)
+    }
+    batchProgress.value = {
+      ...batchProgress.value,
+      [node.id]: { done, total: targets.length, failed }
+    }
+    if (delay > 0 && index < targets.length - 1) await new Promise((resolve) => setTimeout(resolve, delay))
+  }
+  runLog.value.push(`  ${failed ? '⚠' : '✓'} 批量处理结束：成功 ${done} / 共 ${targets.length}${failed ? `，失败 ${failed}` : ''}`)
+}
+
 async function pickFramesVideo(node: GameFlowNode): Promise<void> {
   const result = await window.api.gameDev.pickVideo()
   if (!result.ok) {
@@ -1542,6 +1687,9 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
     case 'frames':
       await runFramesNode(node)
       break
+    case 'batchcomfy':
+      await runBatchComfyNode(node)
+      break
     case 'video': {
       runLog.value.push(
         `  · 视频节点：${node.config.videoName || node.config.videoRef || '（未选择）'}`
@@ -1786,6 +1934,15 @@ function onWindowBlur(): void {
   spacePressed.value = false
   panning.value = null
 }
+
+watch(
+  () => route.params.id,
+  async (next, prev) => {
+    if (!next || next === prev) return
+    stopFramePlay()
+    await loadFlow()
+  }
+)
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
@@ -2588,6 +2745,88 @@ onBeforeUnmount(() => {
                     </el-button>
                     <span class="text-muted">保存在本机（safeStorage 加密）</span>
                   </div>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'batchcomfy'">
+                  <el-form-item label="工作流（逐张执行）">
+                    <el-select
+                      :model-value="selectedNode.config.workflowId || ''"
+                      placeholder="选择去背景 / 拆分等工作流"
+                      filterable
+                      @update:model-value="
+                        (value: string) => {
+                          selectedNode!.config.workflowId = value
+                          selectedNode!.config.workflowName =
+                            workflows.find((item) => item.id === value)?.name ?? ''
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-option
+                        v-for="workflow in workflows"
+                        :key="workflow.id"
+                        :label="`${workflow.name}（${workflow.nodeCount} 节点 / ${workflow.imageInputs ?? 0} 图入参）`"
+                        :value="workflow.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="输入图片序列">
+                    <div class="frames-source">
+                      <span v-if="incomingNodes(selectedNode).some((item) => item.type === 'frames')" class="text-muted">
+                        上游抽帧节点：{{ incomingNodes(selectedNode).filter((item) => item.type === 'frames').map((item) => item.title).join('、') }}
+                        <template v-if="framesResults[incomingNodes(selectedNode).find((item) => item.type === 'frames')!.id]">
+                          （已抽 {{ framesResults[incomingNodes(selectedNode).find((item) => item.type === 'frames')!.id].count }} 帧）
+                        </template>
+                      </span>
+                      <el-input
+                        v-else
+                        v-model="selectedNode.config.batchSourceDir"
+                        placeholder="没有抽帧节点时，填图片目录（如 D:/project/assets/frames）"
+                        @input="markDirty"
+                      />
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="输出目录">
+                    <el-input
+                      v-model="selectedNode.config.batchOutputDir"
+                      placeholder="去背景结果保存到这里（如 D:/project/assets/no_bg）"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="文件名前缀 / 最大张数">
+                    <div class="size-row">
+                      <el-input v-model="selectedNode.config.batchPrefix" placeholder="result" @input="markDirty" />
+                      <el-input-number v-model="selectedNode.config.batchMaxFrames" :min="1" :max="500" :step="5" @change="markDirty" />
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="每张间隔 / 超时（毫秒 / 秒）">
+                    <div class="size-row">
+                      <el-input-number v-model="selectedNode.config.batchDelayMs" :min="0" :max="10000" :step="100" @change="markDirty" />
+                      <el-input-number v-model="selectedNode.config.batchTimeoutSec" :min="10" :max="1800" :step="30" @change="markDirty" />
+                    </div>
+                  </el-form-item>
+                  <div v-if="batchProgress[selectedNode.id]" class="batch-progress">
+                    <el-progress
+                      :percentage="
+                        Math.round(
+                          (batchProgress[selectedNode.id].done /
+                            Math.max(1, batchProgress[selectedNode.id].total)) *
+                            100
+                        )
+                      "
+                      :status="batchProgress[selectedNode.id].failed ? 'warning' : 'success'"
+                    />
+                    <span class="text-muted">
+                      成功 {{ batchProgress[selectedNode.id].done }} / {{ batchProgress[selectedNode.id].total }}
+                      <template v-if="batchProgress[selectedNode.id].failed">
+                        · 失败 {{ batchProgress[selectedNode.id].failed }}
+                      </template>
+                    </span>
+                  </div>
+                  <p v-else class="agent-hint">
+                    把「抽帧」节点连到本节点：逐帧上传到 ComfyUI → 跑所选工作流（如去背景）→ 结果按前缀存到输出目录。
+                    单张失败会跳过继续处理后面的帧。
+                  </p>
                 </template>
 
                 <template v-else-if="selectedNode.type === 'comfy'">
@@ -3595,6 +3834,21 @@ onBeforeUnmount(() => {
 .frames-preview__hint {
   margin: 0;
   font-size: 11px;
+}
+
+.batch-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.batch-progress .text-muted {
+  font-size: 10.5px;
 }
 
 .frames-source {

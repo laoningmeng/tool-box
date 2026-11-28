@@ -289,6 +289,7 @@ export type GameFlowNodeType =
   | 'upload'
   | 'video'
   | 'frames'
+  | 'batchcomfy'
   | 'delay'
   | 'end'
 
@@ -356,6 +357,15 @@ export interface GameFlowNodeConfig {
   frameMaxFrames?: number
   /** frames：本地视频来源（没有上游视频节点时用） */
   frameFilePath?: string
+  /** batchcomfy：批量跑工作流（复用 workflowId / workflowName） */
+  batchOutputDir?: string
+  batchPrefix?: string
+  batchMaxFrames?: number
+  batchDelayMs?: number
+  /** batchcomfy：没有上游抽帧节点时，从目录里的图片序列处理 */
+  batchSourceDir?: string
+  /** batchcomfy：单张耗时较长时的轮询上限（秒） */
+  batchTimeoutSec?: number
 }
 
 export interface GameFlowNode {
@@ -558,6 +568,18 @@ export interface GameImageSaveInput {
   suggestedName?: string
 }
 
+export interface GameImageSaveToInput {
+  dataUrl: string
+  targetDir: string
+  fileName?: string
+}
+
+export interface GameImageSaveToResult {
+  ok: boolean
+  path?: string
+  error?: string
+}
+
 export interface GameImageSaveResult {
   ok: boolean
   canceled?: boolean
@@ -601,6 +623,8 @@ export interface GameDevApi {
   saveVideoTo(input: GameVideoSaveToInput): Promise<GameVideoSaveToResult>
   ffmpegStatus(): Promise<GameFfmpegStatus>
   extractFrames(input: GameFramesInput): Promise<GameFramesResult>
+  saveImageTo(input: GameImageSaveToInput): Promise<GameImageSaveToResult>
+  listImages(dir: string): Promise<GameFlowFile[]>
 }
 
 /** Agent 管理：本机编码 Agent 的检测结果 */
