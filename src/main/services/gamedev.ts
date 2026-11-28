@@ -38,7 +38,10 @@ function normalizeFlow(flow: GameFlow): GameFlow {
         mode: (node.config?.mode === 'remote' ? 'remote' : 'local') as 'local' | 'remote',
         baseUrl: String(node.config?.baseUrl ?? '').slice(0, 300),
         workflowId: String(node.config?.workflowId ?? '').slice(0, 120),
-        workflowName: String(node.config?.workflowName ?? '').slice(0, 120)
+        workflowName: String(node.config?.workflowName ?? '').slice(0, 120),
+        model: String(node.config?.model ?? 'deepseek-chat').slice(0, 80),
+        system: String(node.config?.system ?? '').slice(0, 4000),
+        temperature: Math.max(0, Math.min(2, Number(node.config?.temperature ?? 0.7) || 0))
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

@@ -62,6 +62,11 @@ export const IPC = {
     runtime: 'python:runtime',
     restart: 'python:restart'
   },
+  llm: {
+    config: 'llm:config',
+    saveConfig: 'llm:save-config',
+    chat: 'llm:chat'
+  },
   gameDev: {
     flows: 'game-dev:flows',
     saveFlow: 'game-dev:save-flow',

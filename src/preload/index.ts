@@ -24,6 +24,10 @@ import type {
   GameComfyRunInput,
   GameComfyRunResult,
   GameHttpRequestInput,
+  LlmChatInput,
+  LlmChatResult,
+  LlmConfigInput,
+  LlmConfigView,
   GameHttpResponse,
   ComfyOutputFileList,
   PsdLayerImage,
@@ -182,6 +186,12 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.media.removeMany, ids),
     batches: (): Promise<MediaBatch[]> => ipcRenderer.invoke(IPC.media.batches),
     removeBatch: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.media.removeBatch, id)
+  },
+  llm: {
+    config: (): Promise<LlmConfigView> => ipcRenderer.invoke(IPC.llm.config),
+    saveConfig: (input: LlmConfigInput): Promise<LlmConfigView> =>
+      ipcRenderer.invoke(IPC.llm.saveConfig, input),
+    chat: (input: LlmChatInput): Promise<LlmChatResult> => ipcRenderer.invoke(IPC.llm.chat, input)
   },
   gameDev: {
     listFlows: (): Promise<GameFlow[]> => ipcRenderer.invoke(IPC.gameDev.flows),

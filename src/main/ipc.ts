@@ -63,6 +63,7 @@ import {
 import { launchAgent, listAgents, openAgentDir } from './services/agents'
 import { runHttpRequest } from './services/gamedev-http'
 import { runRemoteComfy } from './services/gamedev-comfy'
+import { getLlmConfigView, llmChat, saveLlmConfig } from './services/llm'
 import {
   dispatchAgentTask,
   listAgentTasks,
@@ -103,6 +104,8 @@ import type {
   AgentTaskStatus,
   GameComfyRunInput,
   GameHttpRequestInput,
+  LlmChatInput,
+  LlmConfigInput,
   ComfyRunRequest,
   GameFlow,
   ModelActionInput,
@@ -382,6 +385,9 @@ export function registerIpc(): void {
   })
 
   /* -------------------------------- ComfyUI -------------------------------- */
+  ipcMain.handle(IPC.llm.config, () => getLlmConfigView())
+  ipcMain.handle(IPC.llm.saveConfig, (_event, input: LlmConfigInput) => saveLlmConfig(input))
+  ipcMain.handle(IPC.llm.chat, (_event, input: LlmChatInput) => llmChat(input))
   ipcMain.handle(IPC.gameDev.flows, () => listGameFlows())
   ipcMain.handle(IPC.gameDev.saveFlow, (_event, flow: GameFlow) => saveGameFlow(flow))
   ipcMain.handle(IPC.gameDev.removeFlow, (_event, id: string) => removeGameFlow(id))

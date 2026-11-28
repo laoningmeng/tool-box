@@ -4,6 +4,7 @@ import { app } from 'electron'
 import type {
   AgentTask,
   AppSettings,
+  LlmConfigStored,
   ComfyWorkflow,
   GameFlow,
   ModelAsset,
@@ -45,6 +46,8 @@ export interface Database {
   gameFlows: GameFlow[]
   /** 派发给 Agent 的任务 */
   agentTasks: AgentTask[]
+  /** LLM 大模型配置 */
+  llmConfig: LlmConfigStored
   /** 角色拆分批次（一次拆分的所有图层归一组） */
   mediaBatches: MediaBatch[]
 }
@@ -132,7 +135,8 @@ function seedDatabase(): Database {
     deletedMediaKeys: [],
     mediaBatches: [],
     gameFlows: [],
-    agentTasks: []
+    agentTasks: [],
+    llmConfig: { apiKey: '', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' }
   }
 }
 
@@ -200,7 +204,13 @@ function mergeDefaults(raw: Partial<Database>): Database {
     deletedMediaKeys: Array.isArray(raw.deletedMediaKeys) ? raw.deletedMediaKeys : [],
     mediaBatches: Array.isArray(raw.mediaBatches) ? (raw.mediaBatches as MediaBatch[]) : [],
     gameFlows: Array.isArray(raw.gameFlows) ? (raw.gameFlows as GameFlow[]) : [],
-    agentTasks: Array.isArray(raw.agentTasks) ? (raw.agentTasks as AgentTask[]) : []
+    agentTasks: Array.isArray(raw.agentTasks) ? (raw.agentTasks as AgentTask[]) : [],
+    llmConfig: {
+      apiKey: '',
+      baseUrl: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      ...((raw.llmConfig as Record<string, unknown> | undefined) ?? {})
+    } as LlmConfigStored
   }
 }
 

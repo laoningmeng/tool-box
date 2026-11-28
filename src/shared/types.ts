@@ -284,6 +284,7 @@ export type GameFlowNodeType =
   | 'http'
   | 'mcp'
   | 'comfy'
+  | 'llm'
   | 'delay'
   | 'end'
 
@@ -319,6 +320,10 @@ export interface GameFlowNodeConfig {
   /** comfy：工作流模块里的流程 id / 名称 */
   workflowId?: string
   workflowName?: string
+  /** llm：模型 id / 系统提示词 / 温度 */
+  model?: string
+  system?: string
+  temperature?: number
 }
 
 export interface GameFlowNode {
@@ -702,6 +707,55 @@ export interface ModelConfigPatch {
 }
 
 /** 落库形态：密钥可能是 `enc:v1:` 密文，渲染层不要直接使用 */
+/** LLM 大模型配置（API Key 用 safeStorage 加密后落库） */
+export interface LlmConfigStored {
+  apiKey: string
+  baseUrl: string
+  model: string
+}
+
+export interface LlmModel {
+  id: string
+  name: string
+  description: string
+}
+
+export interface LlmConfigView {
+  provider: string
+  models: LlmModel[]
+  baseUrl: string
+  model: string
+  hasKey: boolean
+  maskedKey: string
+}
+
+export interface LlmConfigInput {
+  apiKey?: string
+  baseUrl?: string
+  model?: string
+}
+
+export interface LlmChatInput {
+  prompt: string
+  system?: string
+  model?: string
+  temperature?: number
+}
+
+export interface LlmChatResult {
+  ok: boolean
+  content: string
+  model?: string
+  error?: string
+  usage?: { promptTokens: number; completionTokens: number }
+}
+
+export interface LlmApi {
+  config(): Promise<LlmConfigView>
+  saveConfig(input: LlmConfigInput): Promise<LlmConfigView>
+  chat(input: LlmChatInput): Promise<LlmChatResult>
+}
+
 export interface ModelConfigStored {
   tripoApiKey: string
   meshyApiKey: string
@@ -877,4 +931,5 @@ export interface BridgeApi {
   spineWorkbench: SpineWorkbenchApi
   agent: AgentApi
   gameDev: GameDevApi
+  llm: LlmApi
 }

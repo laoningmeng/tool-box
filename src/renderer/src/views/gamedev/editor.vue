@@ -16,6 +16,7 @@ import type {
   AgentInfo,
   AgentTask,
   ComfyWorkflow,
+  LlmConfigView,
   GameFlow,
   GameFlowEdge,
   GameFlowNode,
@@ -124,6 +125,15 @@ const NODE_DEFS: NodeDef[] = [
     defaults: { server: '', tool: '', args: '' }
   },
   {
+    type: 'llm',
+    label: 'LLM 大模型',
+    color: '#7c3aed',
+    desc: '调用 DeepSeek 等大模型做生成/分析',
+    group: '集成',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { model: 'deepseek-chat', system: '', task: '', temperature: 0.7 }
+  },
+  {
     type: 'comfy',
     label: 'ComfyUI 生成',
     color: '#f97316',
@@ -166,6 +176,10 @@ const agents = ref<AgentInfo[]>([])
 const runLog = ref<string[]>([])
 const immersive = ref(false)
 const workflows = ref<ComfyWorkflow[]>([])
+const llmConfig = ref<LlmConfigView | null>(null)
+const keyDialogVisible = ref(false)
+const keyInput = ref('')
+const keySaving = ref(false)
 
 const canvasRef = ref<HTMLElement | null>(null)
 const connecting = ref<{ from: string; fromPort: string; x: number; y: number } | null>(null)
@@ -401,6 +415,11 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
       return { title: `${config.method || 'GET'} 请求`, sub: config.url || '（未填 URL）' }
     case 'mcp':
       return { title: config.server || '未填 MCP 服务', sub: config.tool || '（未填工具名）' }
+    case 'llm':
+      return {
+        title: config.model || 'deepseek-chat',
+        sub: config.task || '（没有提示词）'
+      }
     case 'comfy':
       return {
         title: config.workflowName || '未选择流程',
@@ -486,14 +505,16 @@ async function loadFlow(): Promise<void> {
 }
 
 async function loadSideData(): Promise<void> {
-  const [taskList, agentList, workflowList] = await Promise.all([
+  const [taskList, agentList, workflowList, llmView] = await Promise.all([
     window.api.gameDev.listTasks(),
     window.api.agent.list(),
-    window.api.comfy.workflows()
+    window.api.comfy.workflows(),
+    window.api.llm.config()
   ])
   tasks.value = taskList
   agents.value = agentList
   workflows.value = workflowList
+  llmConfig.value = llmView
 }
 
 /* ------------------------------ 运行引擎 ------------------------------ */
@@ -551,6 +572,49 @@ async function runHttpNode(node: GameFlowNode): Promise<void> {
     return
   }
   runLog.value.push(`  ✓ HTTP ${result.status}${result.ok ? '' : '（非 2xx）'}：${result.body.slice(0, 120)}`)
+}
+
+async function runLlmNode(node: GameFlowNode): Promise<void> {
+  const prompt = (node.config.task ?? '').trim()
+  if (!prompt) {
+    runLog.value.push('  ✗ LLM：没有提示词')
+    return
+  }
+  runLog.value.push(`  → ${node.config.model || 'deepseek-chat'} 调用中…`)
+  const result = await window.api.llm.chat({
+    prompt,
+    system: node.config.system || '',
+    model: node.config.model || 'deepseek-chat',
+    temperature: node.config.temperature ?? 0.7
+  })
+  if (!result.ok) {
+    runLog.value.push(`  ✗ ${result.error || '调用失败'}`)
+    return
+  }
+  const content = result.content.replace(/\s+/g, ' ').slice(0, 240)
+  runLog.value.push(`  ✓ 返回（${result.model || node.config.model}）：${content}${result.content.length > 240 ? '…' : ''}`)
+  if (result.usage) {
+    runLog.value.push(`  · tokens：输入 ${result.usage.promptTokens} / 输出 ${result.usage.completionTokens}`)
+  }
+}
+
+async function saveLlmKey(): Promise<void> {
+  const key = keyInput.value.trim()
+  if (!key) {
+    ElMessage.warning('请输入 API Key')
+    return
+  }
+  keySaving.value = true
+  try {
+    llmConfig.value = await window.api.llm.saveConfig({ apiKey: key })
+    keyDialogVisible.value = false
+    keyInput.value = ''
+    ElMessage.success('API Key 已保存（加密存储）')
+  } catch (error) {
+    ElMessage.error(`保存失败：${(error as Error).message}`)
+  } finally {
+    keySaving.value = false
+  }
 }
 
 async function runComfyNode(node: GameFlowNode): Promise<void> {
@@ -613,6 +677,9 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       break
     case 'comfy':
       await runComfyNode(node)
+      break
+    case 'llm':
+      await runLlmNode(node)
       break
     case 'delay':
       await new Promise((resolve) => setTimeout(resolve, Math.min(node.config.delayMs ?? 1000, 5000)))
@@ -1059,6 +1126,66 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                   </el-form-item>
                 </template>
 
+                <template v-else-if="selectedNode.type === 'llm'">
+                  <el-form-item label="服务提供方">
+                    <el-tag type="success">DeepSeek</el-tag>
+                    <span class="inspector-type-hint">API Key：{{ llmConfig?.hasKey ? llmConfig.maskedKey : '未配置' }}</span>
+                  </el-form-item>
+                  <el-form-item label="模型">
+                    <el-select
+                      :model-value="selectedNode.config.model || 'deepseek-chat'"
+                      @update:model-value="
+                        (value: string) => {
+                          selectedNode!.config.model = value
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-option
+                        v-for="model in llmConfig?.models ?? []"
+                        :key="model.id"
+                        :label="`${model.name}（${model.id}）`"
+                        :value="model.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="系统提示词">
+                    <el-input
+                      v-model="selectedNode.config.system"
+                      type="textarea"
+                      :rows="3"
+                      maxlength="4000"
+                      placeholder="例如：你是资深 Godot 4 游戏开发助手，回答用中文。"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="提示词">
+                    <el-input
+                      v-model="selectedNode.config.task"
+                      type="textarea"
+                      :rows="6"
+                      maxlength="8000"
+                      placeholder="交给大模型的输入（可写需求、代码问题、文本处理指令）"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="温度">
+                    <el-input-number
+                      v-model="selectedNode.config.temperature"
+                      :min="0"
+                      :max="2"
+                      :step="0.1"
+                      @change="markDirty"
+                    />
+                  </el-form-item>
+                  <div class="llm-key-row">
+                    <el-button size="small" @click="keyDialogVisible = true">
+                      {{ llmConfig?.hasKey ? '更新 API Key' : '配置 API Key' }}
+                    </el-button>
+                    <span class="text-muted">保存在本机（safeStorage 加密）</span>
+                  </div>
+                </template>
+
                 <template v-else-if="selectedNode.type === 'comfy'">
                   <el-form-item label="服务">
                     <el-radio-group
@@ -1172,6 +1299,26 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </div>
       </aside>
     </div>
+
+    <el-dialog v-model="keyDialogVisible" title="配置 DeepSeek API Key" width="460px" append-to-body>
+      <p class="text-muted key-dialog-hint">
+        Key 仅保存在本机数据库（safeStorage 加密），不会上传。可在
+        <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer">DeepSeek 开放平台</a>
+        创建。
+      </p>
+      <el-input
+        v-model="keyInput"
+        type="password"
+        show-password
+        placeholder="sk-..."
+        :disabled="keySaving"
+        @keyup.enter="saveLlmKey"
+      />
+      <template #footer>
+        <el-button @click="keyDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="keySaving" @click="saveLlmKey">保存</el-button>
+      </template>
+    </el-dialog>
 
     <section class="editor-footer">
       <span class="text-muted">{{ flowDesc || '流程说明' }}</span>
@@ -1489,6 +1636,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-color: transparent;
   background: var(--accent);
   color: #fff;
+}
+
+.llm-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.llm-key-row .text-muted {
+  font-size: 10.5px;
+}
+
+.key-dialog-hint {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.key-dialog-hint a {
+  color: var(--accent);
 }
 
 .agent-hint {
