@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Close,
   Delete,
+  FullScreen,
   MagicStick,
   Plus,
   Promotion,
@@ -133,7 +134,7 @@ const NODE_DEFS: NodeDef[] = [
 ]
 
 const GROUPS = ['基础', '逻辑', '集成', '工具']
-const NODE_W = 214
+const NODE_W = 196
 const NODE_H = 104
 const CANVAS_W = 2400
 const CANVAS_H = 1500
@@ -153,6 +154,7 @@ const sidebarTab = ref<'inspector' | 'tasks'>('inspector')
 const tasks = ref<AgentTask[]>([])
 const agents = ref<AgentInfo[]>([])
 const runLog = ref<string[]>([])
+const immersive = ref(false)
 
 const canvasRef = ref<HTMLElement | null>(null)
 const connecting = ref<{ from: string; fromPort: string; x: number; y: number } | null>(null)
@@ -192,17 +194,49 @@ function markDirty(): void {
   dirty.value = true
 }
 
-function addNode(type: GameFlowNodeType): void {
-  const def = typeDef(type)
-  const offset = nodes.value.length * 36
+function addNodeAt(type: GameFlowNodeType, x: number, y: number): void {
   const node = makeNode(type)
-  node.x = 80 + (offset % 420)
-  node.y = 80 + (offset % 480)
-  node.title = def.label
+  node.x = Math.max(0, Math.min(CANVAS_W - NODE_W, Math.round(x - NODE_W / 2)))
+  node.y = Math.max(0, Math.min(CANVAS_H - NODE_H, Math.round(y - NODE_H / 2)))
   nodes.value.push(node)
   selectedId.value = node.id
   sidebarTab.value = 'inspector'
   markDirty()
+}
+
+function addNode(type: GameFlowNodeType): void {
+  const offset = nodes.value.length * 36
+  addNodeAt(type, 180 + (offset % 400), 160 + (offset % 460))
+}
+
+/** 从左侧组件面板拖到画布：拖拽时带上节点类型，松手按坐标落点创建 */
+function onPaletteDragStart(event: DragEvent, type: GameFlowNodeType): void {
+  if (!event.dataTransfer) return
+  event.dataTransfer.effectAllowed = 'copy'
+  event.dataTransfer.setData('application/x-flow-node', type)
+  event.dataTransfer.setData('text/plain', type)
+}
+
+function onCanvasDragOver(event: DragEvent): void {
+  if (event.dataTransfer?.types.includes('application/x-flow-node')) {
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+}
+
+function onCanvasDrop(event: DragEvent): void {
+  const type = event.dataTransfer?.getData('application/x-flow-node') as GameFlowNodeType | ''
+  if (!type) return
+  event.preventDefault()
+  const rect = canvasRef.value?.getBoundingClientRect()
+  if (!rect) return
+  const x = (event.clientX - rect.left) / scale.value
+  const y = (event.clientY - rect.top) / scale.value
+  addNodeAt(type, x, y)
+}
+
+function toggleImmersive(): void {
+  immersive.value = !immersive.value
 }
 
 function removeNode(id: string): void {
@@ -636,6 +670,7 @@ function onKeydown(event: KeyboardEvent): void {
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
   if (event.key === 'Escape') {
     connecting.value = null
+    if (immersive.value) immersive.value = false
     return
   }
   if ((event.key === 'Delete' || event.key === 'Backspace') && selectedId.value) {
@@ -652,7 +687,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
-  <div class="app-page editor-page">
+  <div class="app-page editor-page" :class="{ 'is-immersive': immersive }">
     <header class="page-head">
       <div class="editor-title">
         <el-button link :icon="ArrowLeft" @click="router.push('/game-dev/flows')">返回</el-button>
@@ -663,14 +698,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         <el-button :icon="MagicStick" @click="autoLayout">自动整理</el-button>
         <el-button :loading="saving" @click="save">保存</el-button>
         <el-button type="primary" :icon="VideoPlay" :loading="running" @click="runFlow">运行流程</el-button>
+        <el-button :icon="FullScreen" @click="toggleImmersive">全屏</el-button>
       </div>
     </header>
 
+    <div v-if="immersive" class="immersive-bar">
+      <span class="immersive-bar__name">{{ flowName }}</span>
+      <el-button size="small" :icon="MagicStick" @click="autoLayout">自动整理</el-button>
+      <el-button size="small" :loading="saving" @click="save">保存</el-button>
+      <el-button size="small" type="primary" :icon="VideoPlay" :loading="running" @click="runFlow">运行流程</el-button>
+      <el-button size="small" :icon="FullScreen" @click="toggleImmersive">退出全屏（Esc）</el-button>
+    </div>
+
     <div class="editor-body">
       <aside class="panel palette">
-        <header class="panel__head">
+        <header class="panel__head palette-head">
           <h2 class="panel__title">节点组件</h2>
-          <span class="text-muted">点击添加</span>
+          <span class="text-muted">点击 / 拖入画布</span>
         </header>
         <div class="panel__body palette-body">
           <template v-for="group in GROUPS" :key="group">
@@ -681,6 +725,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               type="button"
               class="palette-item"
               :style="{ '--node-color': def.color }"
+              :title="`${def.label} · ${def.desc}（点击添加，或拖到画布）`"
+              draggable="true"
+              @dragstart="onPaletteDragStart($event, def.type)"
               @click="addNode(def.type)"
             >
               <span class="palette-item__dot" />
@@ -692,7 +739,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </button>
           </template>
           <p class="palette-hint">
-            拖节点标题栏移动；从右侧圆点（IF / 循环有多个出口）拖到目标左侧圆点连线；点击连线删除；选中节点按 Delete 删除。
+            点组件或拖到画布上添加；拖节点标题栏移动；从右侧圆点（IF / 循环有多个出口）拖到目标左侧圆点连线；
+            点击连线删除；选中节点按 Delete 删除；点「全屏」进入专注画布。
           </p>
         </div>
       </aside>
@@ -716,6 +764,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             @pointerup="onCanvasPointerUp"
             @pointerleave="onCanvasPointerUp"
             @click.self="selectedId = ''"
+            @dragover="onCanvasDragOver"
+            @drop="onCanvasDrop"
           >
             <svg class="edges" :width="CANVAS_W" :height="CANVAS_H">
               <path
@@ -1051,7 +1101,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr) 330px;
+  grid-template-columns: 168px minmax(0, 1fr) 300px;
   gap: 10px;
 }
 
@@ -1069,6 +1119,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   overflow-y: auto;
 }
 
+.palette-head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.palette-head .text-muted {
+  font-size: 10px;
+}
+
 .palette-group {
   margin-top: 4px;
   font-size: 10.5px;
@@ -1079,8 +1139,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .palette-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 6px;
+  padding: 6px 8px;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   background: var(--bg-surface);
@@ -1111,8 +1171,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .palette-item__text span {
-  font-size: 10.5px;
+  font-size: 9.5px;
   color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .palette-hint {
@@ -1398,9 +1461,59 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   flex: 1;
 }
 
+/* 全屏：钉满内容区（保留标题栏窗口按钮），只留画布与浮層工具条 */
+.editor-page.is-immersive {
+  position: fixed;
+  top: var(--titlebar-height);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 60;
+  height: auto;
+  padding: 8px;
+  gap: 8px;
+  background: var(--bg-page);
+}
+
+.editor-page.is-immersive .page-head,
+.editor-page.is-immersive .editor-footer {
+  display: none;
+}
+
+.editor-page.is-immersive .editor-body {
+  grid-template-columns: 168px minmax(0, 1fr) 300px;
+}
+
+.immersive-bar {
+  position: fixed;
+  top: calc(var(--titlebar-height) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 62;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  box-shadow: var(--shadow-md);
+  backdrop-filter: blur(8px);
+}
+
+.immersive-bar__name {
+  max-width: 220px;
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 1200px) {
   .editor-body {
-    grid-template-columns: 180px minmax(0, 1fr) 290px;
+    grid-template-columns: 150px minmax(0, 1fr) 270px;
   }
 }
 </style>
