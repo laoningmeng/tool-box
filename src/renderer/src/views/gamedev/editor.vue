@@ -274,6 +274,8 @@ const viewY = ref(0)
 const dirty = ref(false)
 const saving = ref(false)
 const running = ref(false)
+/** 当前正在执行的节点 id（运行中发光高亮） */
+const runningNodeId = ref('')
 const sidebarTab = ref<'inspector' | 'tasks'>('inspector')
 const tasks = ref<AgentTask[]>([])
 const agents = ref<AgentInfo[]>([])
@@ -1748,6 +1750,7 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
     return
   }
   const def = typeDef(node.type)
+  runningNodeId.value = node.id
   runLog.value.push(`▶ ${def.label} · ${node.title}`)
   switch (node.type) {
     case 'agent':
@@ -1850,6 +1853,7 @@ async function runFlow(): Promise<void> {
     return
   }
   running.value = true
+  runningNodeId.value = ''
   runLog.value = []
   try {
     if (dirty.value) {
@@ -1867,6 +1871,7 @@ async function runFlow(): Promise<void> {
     ElMessage.success('流程运行完成')
   } finally {
     running.value = false
+    runningNodeId.value = ''
   }
 }
 
@@ -2154,7 +2159,7 @@ onBeforeUnmount(() => {
           @dragover="onCanvasDragOver"
           @drop="onCanvasDrop"
         >
-          <div class="canvas-layer" :style="layerStyle">
+          <div class="canvas-layer" :class="{ 'is-flow-running': running }" :style="layerStyle">
             <svg
               class="edges"
               :width="edgeBox.width"
@@ -2177,7 +2182,7 @@ onBeforeUnmount(() => {
               v-for="node in nodes"
               :key="node.id"
               class="node"
-              :class="{ 'is-selected': selectedId === node.id }"
+              :class="{ 'is-selected': selectedId === node.id, 'is-running': runningNodeId === node.id }"
               :style="{
                 left: `${node.x}px`,
                 top: `${node.y}px`,
@@ -2192,6 +2197,7 @@ onBeforeUnmount(() => {
               <header class="node__head" @pointerdown="onNodePointerDown($event, node)">
                 <span class="node__type">{{ typeDef(node.type).label }}</span>
                 <span class="node__title" :title="node.title">{{ node.title }}</span>
+                <span v-if="runningNodeId === node.id" class="node__run-badge">运行中</span>
               </header>
               <div class="node__body">
                 <img
@@ -3470,6 +3476,68 @@ onBeforeUnmount(() => {
 
 .node.is-selected {
   box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* 运行中的节点：发光呼吸 + 边框高亮，其余节点降透明突出当前步骤 */
+.canvas-layer.is-flow-running .node:not(.is-running) {
+  opacity: 0.62;
+  transition: opacity 200ms linear;
+}
+
+.node.is-running {
+  z-index: 3;
+  border-color: var(--accent);
+  animation: node-running-glow 1.5s ease-in-out infinite;
+}
+
+.node.is-running .node__head {
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg-surface));
+}
+
+.node.is-running::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: calc(var(--radius-md) + 3px);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none;
+}
+
+@keyframes node-running-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 10px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  50% {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 26px color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+}
+
+.node__run-badge {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  line-height: 15px;
+  letter-spacing: 0.02em;
+  animation: node-badge-blink 1.2s ease-in-out infinite;
+}
+
+@keyframes node-badge-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
 }
 
 .resize-handle {
