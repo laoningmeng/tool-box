@@ -19,6 +19,8 @@ function normalizeFlow(flow: GameFlow): GameFlow {
       title: String(node.title ?? '').slice(0, 80),
       x: Math.round(Number(node.x) || 0),
       y: Math.round(Number(node.y) || 0),
+      width: Math.max(140, Math.min(560, Math.round(Number(node.width) || 196))),
+      height: Math.max(80, Math.min(420, Math.round(Number(node.height) || 104))),
       config: {
         agentId: node.config?.agentId ? String(node.config.agentId).slice(0, 60) : '',
         agentName: node.config?.agentName ? String(node.config.agentName).slice(0, 60) : '',

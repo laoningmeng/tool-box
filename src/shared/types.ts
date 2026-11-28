@@ -337,6 +337,9 @@ export interface GameFlowNode {
   title: string
   x: number
   y: number
+  /** 组件宽度 / 高度（可拖右下角调整） */
+  width?: number
+  height?: number
   config: GameFlowNodeConfig
 }
 

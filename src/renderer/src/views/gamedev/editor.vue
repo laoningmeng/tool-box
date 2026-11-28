@@ -168,6 +168,18 @@ const NODE_DEFS: NodeDef[] = [
 const GROUPS = ['基础', '逻辑', '集成', '工具']
 const NODE_W = 196
 const NODE_H = 104
+const MIN_NODE_W = 140
+const MIN_NODE_H = 80
+const MAX_NODE_W = 560
+const MAX_NODE_H = 420
+
+function nodeWidth(node: GameFlowNode): number {
+  return Math.max(MIN_NODE_W, Math.min(MAX_NODE_W, node.width ?? NODE_W))
+}
+
+function nodeHeight(node: GameFlowNode): number {
+  return Math.max(MIN_NODE_H, Math.min(MAX_NODE_H, node.height ?? NODE_H))
+}
 const CANVAS_W = 2400
 const CANVAS_H = 1500
 
@@ -206,6 +218,9 @@ const canvasRef = ref<HTMLElement | null>(null)
 const canvasScrollRef = ref<HTMLElement | null>(null)
 const connecting = ref<{ from: string; fromPort: string; x: number; y: number } | null>(null)
 const dragging = ref<{ id: string; offsetX: number; offsetY: number } | null>(null)
+const resizing = ref<{ id: string; startX: number; startY: number; width: number; height: number } | null>(
+  null
+)
 
 const selectedNode = computed(() => nodes.value.find((node) => node.id === selectedId.value) ?? null)
 
@@ -313,8 +328,8 @@ function scrollCanvasBy(dx: number, dy: number): void {
 function moveSelected(dx: number, dy: number): void {
   const node = selectedNode.value
   if (!node) return
-  node.x = Math.max(0, Math.min(CANVAS_W - NODE_W, node.x + dx))
-  node.y = Math.max(0, Math.min(CANVAS_H - NODE_H, node.y + dy))
+  node.x = Math.max(0, Math.min(CANVAS_W - nodeWidth(node), node.x + dx))
+  node.y = Math.max(0, Math.min(CANVAS_H - nodeHeight(node), node.y + dy))
   markDirty()
 }
 
@@ -325,8 +340,8 @@ function duplicateSelected(): void {
     ...node,
     id: newNodeId(),
     title: `${node.title} 副本`,
-    x: Math.min(CANVAS_W - NODE_W, node.x + 28),
-    y: Math.min(CANVAS_H - NODE_H, node.y + 28),
+    x: Math.min(CANVAS_W - nodeWidth(node), node.x + 28),
+    y: Math.min(CANVAS_H - nodeHeight(node), node.y + 28),
     config: { ...node.config }
   }
   nodes.value.push(copy)
@@ -345,8 +360,8 @@ function fitView(): void {
   }
   const minX = Math.min(...nodes.value.map((node) => node.x))
   const minY = Math.min(...nodes.value.map((node) => node.y))
-  const maxX = Math.max(...nodes.value.map((node) => node.x + NODE_W))
-  const maxY = Math.max(...nodes.value.map((node) => node.y + NODE_H))
+  const maxX = Math.max(...nodes.value.map((node) => node.x + nodeWidth(node)))
+  const maxY = Math.max(...nodes.value.map((node) => node.y + nodeHeight(node)))
   const pad = 60
   const width = maxX - minX + pad * 2
   const height = maxY - minY + pad * 2
@@ -385,18 +400,19 @@ function selectNode(node: GameFlowNode): void {
 function outputPortY(node: GameFlowNode, port: string): number {
   const outputs = typeDef(node.type).outputs
   const index = Math.max(0, outputs.findIndex((item) => item.port === port))
-  if (outputs.length <= 1) return node.y + NODE_H / 2
-  const top = node.y + NODE_H * 0.32
-  const gap = NODE_H * 0.36
+  const height = nodeHeight(node)
+  if (outputs.length <= 1) return node.y + height / 2
+  const top = node.y + height * 0.32
+  const gap = height * 0.36
   return top + index * gap
 }
 
 function outputPortX(node: GameFlowNode): number {
-  return node.x + NODE_W
+  return node.x + nodeWidth(node)
 }
 
 function inputPortY(node: GameFlowNode): number {
-  return node.y + NODE_H / 2
+  return node.y + nodeHeight(node) / 2
 }
 
 /* ------------------------------ 拖拽节点 ------------------------------ */
@@ -425,8 +441,8 @@ function onCanvasPointerMove(event: PointerEvent): void {
   if (dragging.value) {
     const node = nodes.value.find((item) => item.id === dragging.value?.id)
     if (!node) return
-    node.x = Math.max(0, Math.min(CANVAS_W - NODE_W, Math.round(x - dragging.value.offsetX)))
-    node.y = Math.max(0, Math.min(CANVAS_H - NODE_H, Math.round(y - dragging.value.offsetY)))
+    node.x = Math.max(0, Math.min(CANVAS_W - nodeWidth(node), Math.round(x - dragging.value.offsetX)))
+    node.y = Math.max(0, Math.min(CANVAS_H - nodeHeight(node), Math.round(y - dragging.value.offsetY)))
     markDirty()
     return
   }
@@ -435,6 +451,39 @@ function onCanvasPointerMove(event: PointerEvent): void {
 
 function onCanvasPointerUp(): void {
   dragging.value = null
+}
+
+function startResize(event: PointerEvent, node: GameFlowNode): void {
+  event.stopPropagation()
+  resizing.value = {
+    id: node.id,
+    startX: event.clientX,
+    startY: event.clientY,
+    width: nodeWidth(node),
+    height: nodeHeight(node)
+  }
+  ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+  event.preventDefault()
+}
+
+function onResizeMove(event: PointerEvent): void {
+  const state = resizing.value
+  if (!state) return
+  const node = nodes.value.find((item) => item.id === state.id)
+  if (!node) return
+  const dx = (event.clientX - state.startX) / scale.value
+  const dy = (event.clientY - state.startY) / scale.value
+  node.width = Math.round(Math.max(MIN_NODE_W, Math.min(MAX_NODE_W, state.width + dx)))
+  node.height = Math.round(Math.max(MIN_NODE_H, Math.min(MAX_NODE_H, state.height + dy)))
+  markDirty()
+}
+
+function endResize(event?: PointerEvent): void {
+  resizing.value = null
+  const target = event?.currentTarget as HTMLElement | null
+  if (event && target?.hasPointerCapture?.(event.pointerId)) {
+    target.releasePointerCapture(event.pointerId)
+  }
 }
 
 /* ------------------------------ 连线 ------------------------------ */
@@ -1214,8 +1263,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               :style="{
                 left: `${node.x}px`,
                 top: `${node.y}px`,
-                width: `${NODE_W}px`,
-                height: `${NODE_H}px`,
+                width: `${nodeWidth(node)}px`,
+                height: `${nodeHeight(node)}px`,
                 '--node-color': typeDef(node.type).color
               }"
               @click.stop="selectNode(node)"
@@ -1246,6 +1295,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               >
                 <em v-if="typeDef(node.type).outputs.length > 1" class="port__label">{{ output.label }}</em>
               </span>
+              <span
+                class="resize-handle"
+                title="拖动调整宽高"
+                @pointerdown="startResize($event, node)"
+                @pointermove="onResizeMove"
+                @pointerup="endResize"
+                @pointercancel="endResize"
+              />
             </article>
           </div>
         </div>
@@ -1287,6 +1344,39 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                     {{ typeDef(selectedNode.type).label }}
                   </el-tag>
                   <span class="text-muted inspector-type-hint">{{ typeDef(selectedNode.type).desc }}</span>
+                </el-form-item>
+                <el-form-item label="宽 / 高">
+                  <div class="size-row">
+                    <el-input-number
+                      :model-value="nodeWidth(selectedNode)"
+                      :min="MIN_NODE_W"
+                      :max="MAX_NODE_W"
+                      :step="10"
+                      size="small"
+                      controls-position="right"
+                      @update:model-value="
+                        (value: number | undefined) => {
+                          selectedNode!.width = Math.round(Number(value) || MIN_NODE_W)
+                          markDirty()
+                        }
+                      "
+                    />
+                    <span class="text-muted">×</span>
+                    <el-input-number
+                      :model-value="nodeHeight(selectedNode)"
+                      :min="MIN_NODE_H"
+                      :max="MAX_NODE_H"
+                      :step="10"
+                      size="small"
+                      controls-position="right"
+                      @update:model-value="
+                        (value: number | undefined) => {
+                          selectedNode!.height = Math.round(Number(value) || MIN_NODE_H)
+                          markDirty()
+                        }
+                      "
+                    />
+                  </div>
                 </el-form-item>
 
                 <template v-if="selectedNode.type === 'agent'">
@@ -1972,6 +2062,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   box-shadow: 0 0 0 2px var(--accent);
 }
 
+.resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  height: 14px;
+  z-index: 3;
+  cursor: nwse-resize;
+  opacity: 0;
+  transition: opacity var(--dur-fast) linear;
+  background: linear-gradient(
+    135deg,
+    transparent 0 52%,
+    color-mix(in srgb, var(--node-color) 70%, transparent) 52% 100%
+  );
+  border-bottom-right-radius: var(--radius-md);
+}
+
+.node:hover .resize-handle,
+.node.is-selected .resize-handle {
+  opacity: 1;
+}
+
 .node__head {
   display: flex;
   align-items: center;
@@ -2009,6 +2122,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   font-size: 10.5px;
   color: var(--text-secondary);
   min-height: 0;
+  max-height: calc(100% - 30px);
+  overflow: hidden;
 }
 
 .node__agent {
@@ -2175,6 +2290,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   font-size: 11px;
   color: var(--text-tertiary);
   line-height: 1.7;
+}
+
+.size-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.size-row .el-input-number {
+  width: 110px;
 }
 
 .inspector-type-hint {
