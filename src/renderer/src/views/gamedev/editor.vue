@@ -17,6 +17,7 @@ import type {
   AgentTask,
   ComfyWorkflow,
   LlmConfigView,
+  MediaItem,
   GameFlow,
   GameFlowEdge,
   GameFlowNode,
@@ -143,6 +144,15 @@ const NODE_DEFS: NodeDef[] = [
     defaults: { mode: 'local', baseUrl: 'http://127.0.0.1:8188', workflowId: '', workflowName: '', task: '' }
   },
   {
+    type: 'image',
+    label: '图片',
+    color: '#06b6d4',
+    desc: '选一张图预览 / 保存（媒体库 / 本地 / URL）',
+    group: '工具',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { imageKind: 'media', imageRef: '', imageName: '' }
+  },
+  {
     type: 'delay',
     label: '延时等待',
     color: '#64748b',
@@ -176,6 +186,9 @@ const agents = ref<AgentInfo[]>([])
 const runLog = ref<string[]>([])
 const immersive = ref(false)
 const workflows = ref<ComfyWorkflow[]>([])
+const mediaItems = ref<MediaItem[]>([])
+const imagePreviews = ref<Record<string, { dataUrl: string; name: string }>>({})
+const imageLoading = ref(false)
 const llmConfig = ref<LlmConfigView | null>(null)
 const keyDialogVisible = ref(false)
 const keyInput = ref('')
@@ -498,6 +511,11 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
       return { title: `${config.method || 'GET'} 请求`, sub: config.url || '（未填 URL）' }
     case 'mcp':
       return { title: config.server || '未填 MCP 服务', sub: config.tool || '（未填工具名）' }
+    case 'image':
+      return {
+        title: node.config.imageName || '未选择图片',
+        sub: node.config.imageKind === 'media' ? '媒体库' : node.config.imageKind === 'file' ? node.config.imageRef || '本地文件' : node.config.imageRef || '远程 URL'
+      }
     case 'llm':
       return {
         title: config.model || 'deepseek-chat',
@@ -562,6 +580,9 @@ async function loadFlow(): Promise<void> {
   createdAt.value = flow.createdAt
   nodes.value = flow.nodes.map((node) => ({ ...node, config: { ...node.config } }))
   edges.value = flow.edges.map((edge) => ({ ...edge }))
+  for (const node of nodes.value) {
+    if (node.type === 'image' && node.config.imageRef) void loadImagePreview(node)
+  }
   dirty.value = false
   if (!nodes.value.length) {
     const start = makeNode('start')
@@ -588,16 +609,18 @@ async function loadFlow(): Promise<void> {
 }
 
 async function loadSideData(): Promise<void> {
-  const [taskList, agentList, workflowList, llmView] = await Promise.all([
+  const [taskList, agentList, workflowList, llmView, mediaList] = await Promise.all([
     window.api.gameDev.listTasks(),
     window.api.agent.list(),
     window.api.comfy.workflows(),
-    window.api.llm.config()
+    window.api.llm.config(),
+    window.api.media.list()
   ])
   tasks.value = taskList
   agents.value = agentList
   workflows.value = workflowList
   llmConfig.value = llmView
+  mediaItems.value = mediaList
 }
 
 /* ------------------------------ 运行引擎 ------------------------------ */
@@ -655,6 +678,81 @@ async function runHttpNode(node: GameFlowNode): Promise<void> {
     return
   }
   runLog.value.push(`  ✓ HTTP ${result.status}${result.ok ? '' : '（非 2xx）'}：${result.body.slice(0, 120)}`)
+}
+
+async function loadImagePreview(node: GameFlowNode): Promise<void> {
+  const kind = node.config.imageKind ?? 'media'
+  const ref = node.config.imageRef ?? ''
+  if (!ref) {
+    ElMessage.warning('先选择图片')
+    return
+  }
+  imageLoading.value = true
+  try {
+    const result = await window.api.gameDev.resolveImage({ kind, ref })
+    if (!result.ok || !result.dataUrl) {
+      ElMessage.error(result.error || '预览失败')
+      return
+    }
+    imagePreviews.value = {
+      ...imagePreviews.value,
+      [node.id]: { dataUrl: result.dataUrl, name: result.name || node.config.imageName || 'image.png' }
+    }
+    if (result.name && !node.config.imageName) {
+      node.config.imageName = result.name
+    }
+  } finally {
+    imageLoading.value = false
+  }
+}
+
+async function pickImageFile(): Promise<void> {
+  const node = selectedNode.value
+  if (!node) return
+  const result = await window.api.gameDev.pickImage()
+  if (!result.ok) {
+    if (result.error) ElMessage.error(result.error)
+    return
+  }
+  node.config.imageKind = 'file'
+  node.config.imageRef = result.path ?? ''
+  node.config.imageName = result.name ?? ''
+  if (result.dataUrl) {
+    imagePreviews.value = {
+      ...imagePreviews.value,
+      [node.id]: { dataUrl: result.dataUrl, name: result.name ?? 'image.png' }
+    }
+  }
+  markDirty()
+}
+
+function selectMediaImage(node: GameFlowNode, mediaId: string): void {
+  const item = mediaItems.value.find((entry) => entry.id === mediaId)
+  node.config.imageKind = 'media'
+  node.config.imageRef = mediaId
+  node.config.imageName = item?.filename ?? ''
+  markDirty()
+  void loadImagePreview(node)
+}
+
+async function saveImageNode(): Promise<void> {
+  const node = selectedNode.value
+  if (!node) return
+  const preview = imagePreviews.value[node.id]
+  if (!preview) {
+    await loadImagePreview(node)
+  }
+  const dataUrl = imagePreviews.value[node.id]?.dataUrl
+  if (!dataUrl) {
+    ElMessage.warning('还没有可保存的图片')
+    return
+  }
+  const result = await window.api.gameDev.saveImage({
+    dataUrl,
+    suggestedName: preview?.name || node.config.imageName || 'image.png'
+  })
+  if (result.ok) ElMessage.success(`已保存：${result.path}`)
+  else if (!result.canceled) ElMessage.error(result.error || '保存失败')
 }
 
 async function runLlmNode(node: GameFlowNode): Promise<void> {
@@ -763,6 +861,9 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       break
     case 'llm':
       await runLlmNode(node)
+      break
+    case 'image':
+      runLog.value.push(`  · 图片节点：${node.config.imageName || node.config.imageRef || '（未选择）'}（可在右侧预览 / 保存）`)
       break
     case 'delay':
       await new Promise((resolve) => setTimeout(resolve, Math.min(node.config.delayMs ?? 1000, 5000)))
@@ -1109,6 +1210,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                 <span class="node__title" :title="node.title">{{ node.title }}</span>
               </header>
               <div class="node__body">
+                <img
+                  v-if="node.type === 'image' && imagePreviews[node.id]"
+                  :src="imagePreviews[node.id].dataUrl"
+                  class="node__thumb"
+                  alt=""
+                />
                 <span class="node__agent">{{ nodeSummary(node).title }}</span>
                 <span class="node__task">{{ nodeSummary(node).sub }}</span>
               </div>
@@ -1309,6 +1416,70 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                       @input="markDirty"
                     />
                   </el-form-item>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'image'">
+                  <el-form-item label="图片来源">
+                    <el-radio-group
+                      :model-value="selectedNode.config.imageKind || 'media'"
+                      @update:model-value="
+                        (value: string | number | boolean | undefined) => {
+                          selectedNode!.config.imageKind = value === 'file' ? 'file' : value === 'url' ? 'url' : 'media'
+                          selectedNode!.config.imageRef = ''
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-radio-button label="media">媒体库</el-radio-button>
+                      <el-radio-button label="file">本地文件</el-radio-button>
+                      <el-radio-button label="url">远程 URL</el-radio-button>
+                    </el-radio-group>
+                  </el-form-item>
+
+                  <el-form-item v-if="selectedNode.config.imageKind === 'media'" label="选择媒体库图片">
+                    <el-select
+                      :model-value="selectedNode.config.imageRef || ''"
+                      placeholder="选择图片"
+                      filterable
+                      @update:model-value="(value: string) => selectMediaImage(selectedNode!, value)"
+                    >
+                      <el-option
+                        v-for="item in mediaItems.filter((entry) => entry.type === 'image')"
+                        :key="item.id"
+                        :label="item.filename"
+                        :value="item.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+
+                  <el-form-item v-else-if="selectedNode.config.imageKind === 'file'" label="本地图片">
+                    <div class="image-file-row">
+                      <el-button size="small" @click="pickImageFile">选择图片…</el-button>
+                      <span class="mono image-file-name">{{ selectedNode.config.imageRef || '未选择' }}</span>
+                    </div>
+                  </el-form-item>
+
+                  <el-form-item v-else label="远程图片 URL">
+                    <el-input
+                      v-model="selectedNode.config.imageRef"
+                      placeholder="https://.../image.png"
+                      @input="markDirty"
+                    />
+                    <el-button size="small" style="margin-top: 6px" @click="loadImagePreview(selectedNode)">
+                      加载预览
+                    </el-button>
+                  </el-form-item>
+
+                  <div v-if="imagePreviews[selectedNode.id]" class="image-preview-block">
+                    <img :src="imagePreviews[selectedNode.id].dataUrl" alt="预览" />
+                    <div class="image-preview-actions">
+                      <span class="text-muted mono">{{ imagePreviews[selectedNode.id].name }}</span>
+                      <el-button size="small" type="primary" plain @click="saveImageNode">保存图片</el-button>
+                    </div>
+                  </div>
+                  <p v-else class="agent-hint">
+                    选好图片后点「加载预览」；预览出来后可保存到本地（保存对话框自选路径）。
+                  </p>
                 </template>
 
                 <template v-else-if="selectedNode.type === 'llm'">
@@ -1854,6 +2025,61 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-color: transparent;
   background: var(--accent);
   color: #fff;
+}
+
+.node__thumb {
+  width: 100%;
+  height: 34px;
+  object-fit: cover;
+  border-radius: 4px;
+  margin-bottom: 2px;
+  display: block;
+}
+
+.image-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.image-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.image-preview-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.image-preview-block img {
+  width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background:
+    repeating-conic-gradient(#1f2937 0% 25%, #0b1220 0% 50%) 50% / 14px 14px;
+}
+
+.image-preview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
 }
 
 .llm-key-row {

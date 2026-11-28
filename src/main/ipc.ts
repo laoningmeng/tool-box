@@ -64,6 +64,7 @@ import { launchAgent, listAgents, openAgentDir } from './services/agents'
 import { runHttpRequest } from './services/gamedev-http'
 import { runRemoteComfy } from './services/gamedev-comfy'
 import { getLlmConfigView, llmChat, saveLlmConfig } from './services/llm'
+import { pickImage, resolveImage, saveImage } from './services/gamedev-images'
 import {
   dispatchAgentTask,
   listAgentTasks,
@@ -104,6 +105,8 @@ import type {
   AgentTaskStatus,
   GameComfyRunInput,
   GameHttpRequestInput,
+  GameImageResolveInput,
+  GameImageSaveInput,
   LlmChatInput,
   LlmConfigInput,
   ComfyRunRequest,
@@ -401,6 +404,13 @@ export function registerIpc(): void {
     runHttpRequest(input)
   )
   ipcMain.handle(IPC.gameDev.comfyRun, (_event, input: GameComfyRunInput) => runRemoteComfy(input))
+  ipcMain.handle(IPC.gameDev.pickImage, (event) =>
+    pickImage(BrowserWindow.fromWebContents(event.sender))
+  )
+  ipcMain.handle(IPC.gameDev.resolveImage, (_event, input: GameImageResolveInput) => resolveImage(input))
+  ipcMain.handle(IPC.gameDev.saveImage, (event, input: GameImageSaveInput) =>
+    saveImage(BrowserWindow.fromWebContents(event.sender), input)
+  )
   ipcMain.handle(IPC.agent.list, () => listAgents())
   ipcMain.handle(IPC.agent.openDir, (_event, target: string) => openAgentDir(target))
   ipcMain.handle(IPC.agent.launch, (_event, id: string) => launchAgent(id))

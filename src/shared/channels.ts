@@ -76,7 +76,10 @@ export const IPC = {
     taskStatus: 'game-dev:task-status',
     removeTask: 'game-dev:remove-task',
     httpRequest: 'game-dev:http-request',
-    comfyRun: 'game-dev:comfy-run'
+    comfyRun: 'game-dev:comfy-run',
+    pickImage: 'game-dev:pick-image',
+    resolveImage: 'game-dev:resolve-image',
+    saveImage: 'game-dev:save-image'
   },
   agent: {
     list: 'agent:list',

@@ -41,7 +41,12 @@ function normalizeFlow(flow: GameFlow): GameFlow {
         workflowName: String(node.config?.workflowName ?? '').slice(0, 120),
         model: String(node.config?.model ?? 'deepseek-chat').slice(0, 80),
         system: String(node.config?.system ?? '').slice(0, 4000),
-        temperature: Math.max(0, Math.min(2, Number(node.config?.temperature ?? 0.7) || 0))
+        temperature: Math.max(0, Math.min(2, Number(node.config?.temperature ?? 0.7) || 0)),
+        imageKind: (node.config?.imageKind === 'file' || node.config?.imageKind === 'url'
+          ? node.config.imageKind
+          : 'media') as 'media' | 'file' | 'url',
+        imageRef: String(node.config?.imageRef ?? '').slice(0, 1000),
+        imageName: String(node.config?.imageName ?? '').slice(0, 200)
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

@@ -23,6 +23,11 @@ import type {
   GameFlow,
   GameComfyRunInput,
   GameComfyRunResult,
+  GameImagePickResult,
+  GameImageResolveInput,
+  GameImageResolveResult,
+  GameImageSaveInput,
+  GameImageSaveResult,
   GameHttpRequestInput,
   LlmChatInput,
   LlmChatResult,
@@ -206,7 +211,12 @@ const api: BridgeApi = {
     httpRequest: (input: GameHttpRequestInput): Promise<GameHttpResponse> =>
       ipcRenderer.invoke(IPC.gameDev.httpRequest, input),
     comfyRun: (input: GameComfyRunInput): Promise<GameComfyRunResult> =>
-      ipcRenderer.invoke(IPC.gameDev.comfyRun, input)
+      ipcRenderer.invoke(IPC.gameDev.comfyRun, input),
+    pickImage: (): Promise<GameImagePickResult> => ipcRenderer.invoke(IPC.gameDev.pickImage),
+    resolveImage: (input: GameImageResolveInput): Promise<GameImageResolveResult> =>
+      ipcRenderer.invoke(IPC.gameDev.resolveImage, input),
+    saveImage: (input: GameImageSaveInput): Promise<GameImageSaveResult> =>
+      ipcRenderer.invoke(IPC.gameDev.saveImage, input)
   },
   agent: {
     list: (): Promise<AgentInfo[]> => ipcRenderer.invoke(IPC.agent.list),

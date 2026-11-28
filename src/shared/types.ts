@@ -285,6 +285,7 @@ export type GameFlowNodeType =
   | 'mcp'
   | 'comfy'
   | 'llm'
+  | 'image'
   | 'delay'
   | 'end'
 
@@ -324,6 +325,10 @@ export interface GameFlowNodeConfig {
   model?: string
   system?: string
   temperature?: number
+  /** image：来源类型 / 引用（媒体库 id、本地路径、远程 URL）/ 显示名 */
+  imageKind?: 'media' | 'file' | 'url'
+  imageRef?: string
+  imageName?: string
 }
 
 export interface GameFlowNode {
@@ -392,6 +397,39 @@ export interface GameHttpResponse {
   error?: string
 }
 
+export interface GameImagePickResult {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  name?: string
+  dataUrl?: string
+  error?: string
+}
+
+export interface GameImageResolveInput {
+  kind: 'media' | 'file' | 'url'
+  ref: string
+}
+
+export interface GameImageResolveResult {
+  ok: boolean
+  name?: string
+  dataUrl?: string
+  error?: string
+}
+
+export interface GameImageSaveInput {
+  dataUrl: string
+  suggestedName?: string
+}
+
+export interface GameImageSaveResult {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  error?: string
+}
+
 export interface GameComfyRunInput {
   baseUrl: string
   workflowId: string
@@ -415,6 +453,9 @@ export interface GameDevApi {
   removeTask(id: string): Promise<{ ok: boolean }>
   httpRequest(input: GameHttpRequestInput): Promise<GameHttpResponse>
   comfyRun(input: GameComfyRunInput): Promise<GameComfyRunResult>
+  pickImage(): Promise<GameImagePickResult>
+  resolveImage(input: GameImageResolveInput): Promise<GameImageResolveResult>
+  saveImage(input: GameImageSaveInput): Promise<GameImageSaveResult>
 }
 
 /** Agent 管理：本机编码 Agent 的检测结果 */
