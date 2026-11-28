@@ -274,7 +274,17 @@ export interface MediaBatch {
 }
 
 /** 游戏开发 · 流程引擎 */
-export type GameFlowNodeType = 'start' | 'task' | 'agent' | 'approval' | 'end'
+export type GameFlowNodeType =
+  | 'start'
+  | 'task'
+  | 'agent'
+  | 'approval'
+  | 'condition'
+  | 'loop'
+  | 'http'
+  | 'mcp'
+  | 'delay'
+  | 'end'
 
 export interface GameFlowNodeConfig {
   /** agent 节点：分配给哪个 Agent（id / name 来自 Agent 管理） */
@@ -284,6 +294,23 @@ export interface GameFlowNodeConfig {
   task?: string
   /** 补充说明 */
   note?: string
+  /** condition / loop：条件表达式（运行时判断，例如 score > 0.8） */
+  expression?: string
+  /** condition：模拟运行走哪个分支 */
+  simulatedBranch?: 'true' | 'false'
+  /** loop：最大循环次数 */
+  loopCount?: number
+  /** http：请求方法 / 地址 / Headers(JSON) / Body */
+  method?: string
+  url?: string
+  headers?: string
+  body?: string
+  /** mcp：服务地址 / 名称、工具名、参数(JSON) */
+  server?: string
+  tool?: string
+  args?: string
+  /** delay：等待毫秒数 */
+  delayMs?: number
 }
 
 export interface GameFlowNode {
@@ -299,6 +326,8 @@ export interface GameFlowEdge {
   id: string
   from: string
   to: string
+  /** 从哪个输出端口连出：out / true / false / body / next */
+  fromPort?: string
 }
 
 export interface GameFlow {
@@ -336,6 +365,20 @@ export interface AgentTaskInput {
   task: string
 }
 
+export interface GameHttpRequestInput {
+  method: string
+  url: string
+  headers?: string
+  body?: string
+}
+
+export interface GameHttpResponse {
+  ok: boolean
+  status: number
+  body: string
+  error?: string
+}
+
 export interface GameDevApi {
   listFlows(): Promise<GameFlow[]>
   saveFlow(flow: GameFlow): Promise<GameFlow>
@@ -344,6 +387,7 @@ export interface GameDevApi {
   dispatchTask(input: AgentTaskInput): Promise<AgentTask>
   updateTaskStatus(id: string, status: AgentTaskStatus): Promise<{ ok: boolean }>
   removeTask(id: string): Promise<{ ok: boolean }>
+  httpRequest(input: GameHttpRequestInput): Promise<GameHttpResponse>
 }
 
 /** Agent 管理：本机编码 Agent 的检测结果 */

@@ -61,6 +61,7 @@ import {
   syncMediaFromHistory
 } from './services/media'
 import { launchAgent, listAgents, openAgentDir } from './services/agents'
+import { runHttpRequest } from './services/gamedev-http'
 import {
   dispatchAgentTask,
   listAgentTasks,
@@ -99,6 +100,7 @@ import {
 import type {
   AgentTaskInput,
   AgentTaskStatus,
+  GameHttpRequestInput,
   ComfyRunRequest,
   GameFlow,
   ModelActionInput,
@@ -387,6 +389,9 @@ export function registerIpc(): void {
     updateAgentTaskStatus(id, status)
   )
   ipcMain.handle(IPC.gameDev.removeTask, (_event, id: string) => removeAgentTask(id))
+  ipcMain.handle(IPC.gameDev.httpRequest, (_event, input: GameHttpRequestInput) =>
+    runHttpRequest(input)
+  )
   ipcMain.handle(IPC.agent.list, () => listAgents())
   ipcMain.handle(IPC.agent.openDir, (_event, target: string) => openAgentDir(target))
   ipcMain.handle(IPC.agent.launch, (_event, id: string) => launchAgent(id))

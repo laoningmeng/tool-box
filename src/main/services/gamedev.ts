@@ -23,13 +23,29 @@ function normalizeFlow(flow: GameFlow): GameFlow {
         agentId: node.config?.agentId ? String(node.config.agentId).slice(0, 60) : '',
         agentName: node.config?.agentName ? String(node.config.agentName).slice(0, 60) : '',
         task: String(node.config?.task ?? '').slice(0, 4000),
-        note: String(node.config?.note ?? '').slice(0, 2000)
+        note: String(node.config?.note ?? '').slice(0, 2000),
+        expression: String(node.config?.expression ?? '').slice(0, 2000),
+        simulatedBranch: (node.config?.simulatedBranch === 'false' ? 'false' : 'true') as 'true' | 'false',
+        loopCount: Math.max(1, Math.min(20, Math.round(Number(node.config?.loopCount) || 3))),
+        method: String(node.config?.method ?? 'GET').toUpperCase().slice(0, 10),
+        url: String(node.config?.url ?? '').slice(0, 2000),
+        headers: String(node.config?.headers ?? '').slice(0, 4000),
+        body: String(node.config?.body ?? '').slice(0, 8000),
+        server: String(node.config?.server ?? '').slice(0, 300),
+        tool: String(node.config?.tool ?? '').slice(0, 200),
+        args: String(node.config?.args ?? '').slice(0, 4000),
+        delayMs: Math.max(0, Math.min(60000, Math.round(Number(node.config?.delayMs) || 500)))
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))
   const edges = (Array.isArray(flow.edges) ? flow.edges : [])
     .filter((edge) => edge && ids.has(edge.from) && ids.has(edge.to) && edge.from !== edge.to)
-    .map((edge) => ({ id: String(edge.id), from: String(edge.from), to: String(edge.to) }))
+    .map((edge) => ({
+      id: String(edge.id),
+      from: String(edge.from),
+      to: String(edge.to),
+      fromPort: edge.fromPort ? String(edge.fromPort).slice(0, 20) : 'out'
+    }))
   return {
     id: String(flow.id ?? ''),
     name,

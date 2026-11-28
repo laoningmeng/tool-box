@@ -69,7 +69,8 @@ export const IPC = {
     tasks: 'game-dev:tasks',
     dispatchTask: 'game-dev:dispatch-task',
     taskStatus: 'game-dev:task-status',
-    removeTask: 'game-dev:remove-task'
+    removeTask: 'game-dev:remove-task',
+    httpRequest: 'game-dev:http-request'
   },
   agent: {
     list: 'agent:list',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -20,20 +20,121 @@ import type {
   GameFlowNodeType
 } from '@shared/types'
 
-/** 游戏开发 · 流程编辑器：拖节点 / 连线 / 给 Agent 派任务 / 运行流程 */
+/** 游戏开发 · 流程编辑器：可拖拽节点组件（逻辑 / 集成 / 工具 / Agent），连线 + 运行派发 */
 const route = useRoute()
 const router = useRouter()
 
-const NODE_TYPES: Array<{ type: GameFlowNodeType; label: string; color: string; desc: string }> = [
-  { type: 'start', label: '开始', color: '#10b981', desc: '流程入口' },
-  { type: 'task', label: '任务', color: '#6366f1', desc: '通用任务/检查项' },
-  { type: 'agent', label: 'Agent', color: '#0ea5e9', desc: '把任务派给某个 Agent' },
-  { type: 'approval', label: '人工确认', color: '#f59e0b', desc: '停下来人工过一遍' },
-  { type: 'end', label: '结束', color: '#ef4444', desc: '流程出口' }
+interface NodeDef {
+  type: GameFlowNodeType
+  label: string
+  color: string
+  desc: string
+  group: string
+  outputs: Array<{ port: string; label: string }>
+  /** 新建节点时的默认配置 */
+  defaults?: Partial<GameFlowNode['config']>
+}
+
+const NODE_DEFS: NodeDef[] = [
+  {
+    type: 'start',
+    label: '开始',
+    color: '#10b981',
+    desc: '流程入口',
+    group: '基础',
+    outputs: [{ port: 'out', label: '下一步' }]
+  },
+  {
+    type: 'task',
+    label: '任务',
+    color: '#6366f1',
+    desc: '通用任务 / 检查项',
+    group: '基础',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { task: '' }
+  },
+  {
+    type: 'agent',
+    label: 'Agent',
+    color: '#0ea5e9',
+    desc: '把任务派给某个 Agent',
+    group: '基础',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { agentId: '', agentName: '', task: '' }
+  },
+  {
+    type: 'approval',
+    label: '人工确认',
+    color: '#f59e0b',
+    desc: '停下来人工过一遍',
+    group: '基础',
+    outputs: [{ port: 'out', label: '继续' }],
+    defaults: { note: '' }
+  },
+  {
+    type: 'end',
+    label: '结束',
+    color: '#ef4444',
+    desc: '流程出口',
+    group: '基础',
+    outputs: []
+  },
+  {
+    type: 'condition',
+    label: 'IF 判断',
+    color: '#8b5cf6',
+    desc: '按条件走真 / 假分支',
+    group: '逻辑',
+    outputs: [
+      { port: 'true', label: '真' },
+      { port: 'false', label: '假' }
+    ],
+    defaults: { expression: '', simulatedBranch: 'true' }
+  },
+  {
+    type: 'loop',
+    label: '循环',
+    color: '#d946ef',
+    desc: '循环体重复执行 N 次',
+    group: '逻辑',
+    outputs: [
+      { port: 'body', label: '循环体' },
+      { port: 'next', label: '结束后' }
+    ],
+    defaults: { loopCount: 3, expression: '' }
+  },
+  {
+    type: 'http',
+    label: 'HTTP 请求',
+    color: '#0ea5e9',
+    desc: '调用 REST 接口',
+    group: '集成',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { method: 'GET', url: '', headers: '', body: '' }
+  },
+  {
+    type: 'mcp',
+    label: 'MCP 调用',
+    color: '#14b8a6',
+    desc: '调用 MCP 服务 / 工具',
+    group: '集成',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { server: '', tool: '', args: '' }
+  },
+  {
+    type: 'delay',
+    label: '延时等待',
+    color: '#64748b',
+    desc: '等待一段时间再继续',
+    group: '工具',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { delayMs: 1000 }
+  }
 ]
 
-const NODE_W = 210
-const NODE_H = 96
+const GROUPS = ['基础', '逻辑', '集成', '工具']
+const NODE_W = 214
+const NODE_H = 104
 const CANVAS_W = 2400
 const CANVAS_H = 1500
 
@@ -54,11 +155,14 @@ const agents = ref<AgentInfo[]>([])
 const runLog = ref<string[]>([])
 
 const canvasRef = ref<HTMLElement | null>(null)
-const connecting = ref<{ from: string; x: number; y: number } | null>(null)
+const connecting = ref<{ from: string; fromPort: string; x: number; y: number } | null>(null)
 const dragging = ref<{ id: string; offsetX: number; offsetY: number } | null>(null)
 
 const selectedNode = computed(() => nodes.value.find((node) => node.id === selectedId.value) ?? null)
-const typeMeta = (type: GameFlowNodeType) => NODE_TYPES.find((item) => item.type === type) ?? NODE_TYPES[1]
+
+function typeDef(type: GameFlowNodeType): NodeDef {
+  return NODE_DEFS.find((item) => item.type === type) ?? NODE_DEFS[1]
+}
 
 const agentOptions = computed(() =>
   agents.value.map((agent) => ({
@@ -72,21 +176,29 @@ function newNodeId(): string {
   return `node_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
 }
 
+function makeNode(type: GameFlowNodeType, title?: string): GameFlowNode {
+  const def = typeDef(type)
+  return {
+    id: newNodeId(),
+    type,
+    title: title || def.label,
+    x: 0,
+    y: 0,
+    config: { agentId: '', agentName: '', task: '', note: '', ...(def.defaults ?? {}) }
+  }
+}
+
 function markDirty(): void {
   dirty.value = true
 }
 
-function addNode(type: GameFlowNodeType, x?: number, y?: number): void {
-  const meta = typeMeta(type)
-  const offset = nodes.value.length * 34
-  const node: GameFlowNode = {
-    id: newNodeId(),
-    type,
-    title: meta.label,
-    x: x ?? 80 + (offset % 320),
-    y: y ?? 80 + (offset % 420),
-    config: { agentId: '', agentName: '', task: '', note: '' }
-  }
+function addNode(type: GameFlowNodeType): void {
+  const def = typeDef(type)
+  const offset = nodes.value.length * 36
+  const node = makeNode(type)
+  node.x = 80 + (offset % 420)
+  node.y = 80 + (offset % 480)
+  node.title = def.label
   nodes.value.push(node)
   selectedId.value = node.id
   sidebarTab.value = 'inspector'
@@ -103,6 +215,25 @@ function removeNode(id: string): void {
 function selectNode(node: GameFlowNode): void {
   selectedId.value = node.id
   sidebarTab.value = 'inspector'
+}
+
+/* ------------------------------ 端口位置 ------------------------------ */
+
+function outputPortY(node: GameFlowNode, port: string): number {
+  const outputs = typeDef(node.type).outputs
+  const index = Math.max(0, outputs.findIndex((item) => item.port === port))
+  if (outputs.length <= 1) return node.y + NODE_H / 2
+  const top = node.y + NODE_H * 0.32
+  const gap = NODE_H * 0.36
+  return top + index * gap
+}
+
+function outputPortX(node: GameFlowNode): number {
+  return node.x + NODE_W
+}
+
+function inputPortY(node: GameFlowNode): number {
+  return node.y + NODE_H / 2
 }
 
 /* ------------------------------ 拖拽节点 ------------------------------ */
@@ -136,9 +267,7 @@ function onCanvasPointerMove(event: PointerEvent): void {
     markDirty()
     return
   }
-  if (connecting.value) {
-    connecting.value = { ...connecting.value, x, y }
-  }
+  if (connecting.value) connecting.value = { ...connecting.value, x, y }
 }
 
 function onCanvasPointerUp(): void {
@@ -147,12 +276,13 @@ function onCanvasPointerUp(): void {
 
 /* ------------------------------ 连线 ------------------------------ */
 
-function startConnect(event: PointerEvent, node: GameFlowNode): void {
+function startConnect(event: PointerEvent, node: GameFlowNode, port: string): void {
   event.stopPropagation()
   const rect = canvasRef.value?.getBoundingClientRect()
   if (!rect) return
   connecting.value = {
     from: node.id,
+    fromPort: port,
     x: (event.clientX - rect.left) / scale.value,
     y: (event.clientY - rect.top) / scale.value
   }
@@ -160,14 +290,18 @@ function startConnect(event: PointerEvent, node: GameFlowNode): void {
 
 function finishConnect(event: PointerEvent, target: GameFlowNode): void {
   event.stopPropagation()
-  const from = connecting.value?.from
+  const from = connecting.value
   connecting.value = null
-  if (!from || from === target.id) return
-  if (edges.value.some((edge) => edge.from === from && edge.to === target.id)) return
+  if (!from || from.from === target.id) return
+  const fromPort = from.fromPort || 'out'
+  if (edges.value.some((edge) => edge.from === from.from && edge.to === target.id && (edge.fromPort ?? 'out') === fromPort)) {
+    return
+  }
   edges.value.push({
     id: `edge_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 4)}`,
-    from,
-    to: target.id
+    from: from.from,
+    to: target.id,
+    fromPort
   })
   markDirty()
 }
@@ -183,15 +317,12 @@ const edgePaths = computed(() =>
       const from = nodes.value.find((node) => node.id === edge.from)
       const to = nodes.value.find((node) => node.id === edge.to)
       if (!from || !to) return null
-      const x1 = from.x + NODE_W
-      const y1 = from.y + NODE_H / 2
+      const x1 = outputPortX(from)
+      const y1 = outputPortY(from, edge.fromPort ?? 'out')
       const x2 = to.x
-      const y2 = to.y + NODE_H / 2
+      const y2 = inputPortY(to)
       const dx = Math.max(40, Math.abs(x2 - x1) * 0.5)
-      return {
-        id: edge.id,
-        d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
-      }
+      return { id: edge.id, d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}` }
     })
     .filter((item): item is { id: string; d: string } => Boolean(item))
 )
@@ -200,11 +331,40 @@ function tempPath(): string {
   if (!connecting.value) return ''
   const from = nodes.value.find((node) => node.id === connecting.value?.from)
   if (!from) return ''
-  const x1 = from.x + NODE_W
-  const y1 = from.y + NODE_H / 2
+  const x1 = outputPortX(from)
+  const y1 = outputPortY(from, connecting.value.fromPort)
   const x2 = connecting.value.x
   const y2 = connecting.value.y
   return `M ${x1} ${y1} C ${x1 + 70} ${y1}, ${x2 - 70} ${y2}, ${x2} ${y2}`
+}
+
+/* ------------------------------ 节点摘要 ------------------------------ */
+
+function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
+  const config = node.config
+  switch (node.type) {
+    case 'agent':
+      return {
+        title: config.agentName || '未选择 Agent',
+        sub: config.task || '（没有任务内容）'
+      }
+    case 'condition':
+      return { title: '条件', sub: config.expression || '（未设置条件表达式）' }
+    case 'loop':
+      return { title: `循环 ≤ ${config.loopCount ?? 3} 次`, sub: config.expression || '循环体走「循环体」端口' }
+    case 'http':
+      return { title: `${config.method || 'GET'} 请求`, sub: config.url || '（未填 URL）' }
+    case 'mcp':
+      return { title: config.server || '未填 MCP 服务', sub: config.tool || '（未填工具名）' }
+    case 'delay':
+      return { title: `等待 ${config.delayMs ?? 1000} ms`, sub: '执行到此处会暂停' }
+    case 'task':
+      return { title: '任务', sub: config.task || config.note || '（未填写内容）' }
+    case 'approval':
+      return { title: '人工确认', sub: config.note || '运行时暂停，等待人工过审' }
+    default:
+      return { title: node.title, sub: typeDef(node.type).desc }
+  }
 }
 
 /* ------------------------------ 保存 / 加载 ------------------------------ */
@@ -252,12 +412,24 @@ async function loadFlow(): Promise<void> {
   edges.value = flow.edges.map((edge) => ({ ...edge }))
   dirty.value = false
   if (!nodes.value.length) {
-    addNode('start', 90, 200)
-    addNode('agent', 380, 200)
-    addNode('end', 690, 200)
+    const start = makeNode('start')
+    const task = makeNode('task')
+    const agent = makeNode('agent')
+    const end = makeNode('end')
+    start.x = 80
+    start.y = 200
+    task.x = 360
+    task.y = 200
+    agent.x = 640
+    agent.y = 200
+    end.x = 920
+    end.y = 200
+    task.config.task = '整理需求与素材清单'
+    nodes.value = [start, task, agent, end]
     edges.value = [
-      { id: 'edge_seed_1', from: nodes.value[0].id, to: nodes.value[1].id },
-      { id: 'edge_seed_2', from: nodes.value[1].id, to: nodes.value[2].id }
+      { id: 'edge_seed_1', from: start.id, to: task.id, fromPort: 'out' },
+      { id: 'edge_seed_2', from: task.id, to: agent.id, fromPort: 'out' },
+      { id: 'edge_seed_3', from: agent.id, to: end.id, fromPort: 'out' }
     ]
     dirty.value = true
   }
@@ -272,25 +444,10 @@ async function loadSideData(): Promise<void> {
   agents.value = agentList
 }
 
-/* ------------------------------ 运行 / 派发 ------------------------------ */
+/* ------------------------------ 运行引擎 ------------------------------ */
 
-function orderedNodes(): GameFlowNode[] {
-  const start = nodes.value.find((node) => node.type === 'start')
-  const order: GameFlowNode[] = []
-  const visited = new Set<string>()
-  const queue: GameFlowNode[] = start ? [start] : [...nodes.value]
-  while (queue.length) {
-    const node = queue.shift()
-    if (!node || visited.has(node.id)) continue
-    visited.add(node.id)
-    order.push(node)
-    for (const edge of edges.value.filter((item) => item.from === node.id)) {
-      const next = nodes.value.find((item) => item.id === edge.to)
-      if (next) queue.push(next)
-    }
-  }
-  for (const node of nodes.value) if (!visited.has(node.id)) order.push(node)
-  return order
+function edgesFrom(node: GameFlowNode): GameFlowEdge[] {
+  return edges.value.filter((edge) => edge.from === node.id)
 }
 
 async function dispatchNode(node: GameFlowNode): Promise<boolean> {
@@ -324,6 +481,96 @@ async function dispatchNode(node: GameFlowNode): Promise<boolean> {
   }
 }
 
+async function runHttpNode(node: GameFlowNode): Promise<void> {
+  const url = (node.config.url ?? '').trim()
+  if (!url) {
+    runLog.value.push('  ✗ HTTP：没有填 URL')
+    return
+  }
+  runLog.value.push(`  → ${node.config.method || 'GET'} ${url}`)
+  const result = await window.api.gameDev.httpRequest({
+    method: node.config.method || 'GET',
+    url,
+    headers: node.config.headers || '',
+    body: node.config.body || ''
+  })
+  if (result.error) {
+    runLog.value.push(`  ✗ ${result.error}`)
+    return
+  }
+  runLog.value.push(`  ✓ HTTP ${result.status}${result.ok ? '' : '（非 2xx）'}：${result.body.slice(0, 120)}`)
+}
+
+async function runNode(node: GameFlowNode, depth: number): Promise<void> {
+  if (depth > 60) {
+    runLog.value.push('  ⚠ 流程太深，停止执行')
+    return
+  }
+  const def = typeDef(node.type)
+  runLog.value.push(`▶ ${def.label} · ${node.title}`)
+  switch (node.type) {
+    case 'agent':
+      runLog.value.push(`  · 派发给 ${node.config.agentName || '（未指定）'}`)
+      if (await dispatchNode(node)) runLog.value.push('  ✓ 任务已创建')
+      else runLog.value.push('  ✗ 跳过派发')
+      break
+    case 'http':
+      await runHttpNode(node)
+      break
+    case 'mcp':
+      runLog.value.push(
+        `  · MCP 调用 ${node.config.server || '（未填服务）'} / ${node.config.tool || '（未填工具）'}（参数见节点配置；接入 MCP 客户端后可真实执行）`
+      )
+      break
+    case 'delay':
+      await new Promise((resolve) => setTimeout(resolve, Math.min(node.config.delayMs ?? 1000, 5000)))
+      runLog.value.push(`  · 已等待 ${node.config.delayMs ?? 1000}ms`)
+      break
+    case 'condition': {
+      const branch = node.config.simulatedBranch ?? 'true'
+      runLog.value.push(`  · 条件：${node.config.expression || '（未填写）'} → 走「${branch === 'true' ? '真' : '假'}」分支`)
+      break
+    }
+    case 'loop':
+      runLog.value.push(`  · 循环体执行 ${node.config.loopCount ?? 3} 次`)
+      break
+    default:
+      break
+  }
+
+  const outputs = edgesFrom(node)
+  if (node.type === 'condition') {
+    const branch = node.config.simulatedBranch ?? 'true'
+    const next = outputs.filter((edge) => (edge.fromPort ?? 'out') === branch)
+    for (const edge of next) {
+      const target = nodes.value.find((item) => item.id === edge.to)
+      if (target) await runNode(target, depth + 1)
+    }
+    return
+  }
+  if (node.type === 'loop') {
+    const body = outputs.filter((edge) => edge.fromPort === 'body')
+    const after = outputs.filter((edge) => edge.fromPort === 'next')
+    const times = Math.max(1, Math.min(node.config.loopCount ?? 3, 10))
+    for (let index = 0; index < times; index += 1) {
+      runLog.value.push(`  ↻ 第 ${index + 1}/${times} 轮`)
+      for (const edge of body) {
+        const target = nodes.value.find((item) => item.id === edge.to)
+        if (target) await runNode(target, depth + 1)
+      }
+    }
+    for (const edge of after) {
+      const target = nodes.value.find((item) => item.id === edge.to)
+      if (target) await runNode(target, depth + 1)
+    }
+    return
+  }
+  for (const edge of outputs) {
+    const target = nodes.value.find((item) => item.id === edge.to)
+    if (target) await runNode(target, depth + 1)
+  }
+}
+
 async function runFlow(): Promise<void> {
   if (!nodes.value.length) {
     ElMessage.warning('先加几个节点')
@@ -336,28 +583,39 @@ async function runFlow(): Promise<void> {
       const saved = await save()
       if (!saved) return
     }
-    const order = orderedNodes()
-    for (const node of order) {
-      runLog.value.push(`▶ ${typeMeta(node.type).label} · ${node.title}`)
-      if (node.type === 'agent') {
-        const ok = await dispatchNode(node)
-        runLog.value.push(ok ? `  ✓ 已派发 ${node.config.agentName}` : '  ✗ 跳过（缺 Agent 或任务）')
-      }
-      await new Promise((resolve) => setTimeout(resolve, 160))
+    const start = nodes.value.find((node) => node.type === 'start')
+    if (!start) {
+      ElMessage.warning('需要有一个「开始」节点')
+      return
     }
+    await runNode(start, 0)
     runLog.value.push('— 流程跑完 —')
     sidebarTab.value = 'tasks'
-    ElMessage.success('流程运行完成，任务已派发')
+    ElMessage.success('流程运行完成')
   } finally {
     running.value = false
   }
 }
 
 async function autoLayout(): Promise<void> {
-  const order = orderedNodes()
+  const start = nodes.value.find((node) => node.type === 'start') ?? nodes.value[0]
+  const order: GameFlowNode[] = []
+  const visited = new Set<string>()
+  const queue = start ? [start] : [...nodes.value]
+  while (queue.length) {
+    const node = queue.shift()
+    if (!node || visited.has(node.id)) continue
+    visited.add(node.id)
+    order.push(node)
+    for (const edge of edgesFrom(node)) {
+      const next = nodes.value.find((item) => item.id === edge.to)
+      if (next) queue.push(next)
+    }
+  }
+  for (const node of nodes.value) if (!visited.has(node.id)) order.push(node)
   order.forEach((node, index) => {
-    node.x = 100 + (index % 3) * 300
-    node.y = 120 + Math.floor(index / 3) * 170
+    node.x = 90 + (index % 4) * 290
+    node.y = 110 + Math.floor(index / 4) * 180
   })
   markDirty()
 }
@@ -411,27 +669,30 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <div class="editor-body">
       <aside class="panel palette">
         <header class="panel__head">
-          <h2 class="panel__title">节点</h2>
+          <h2 class="panel__title">节点组件</h2>
           <span class="text-muted">点击添加</span>
         </header>
         <div class="panel__body palette-body">
-          <button
-            v-for="type in NODE_TYPES"
-            :key="type.type"
-            type="button"
-            class="palette-item"
-            :style="{ '--node-color': type.color }"
-            @click="addNode(type.type)"
-          >
-            <span class="palette-item__dot" />
-            <span class="palette-item__text">
-              <strong>{{ type.label }}</strong>
-              <span>{{ type.desc }}</span>
-            </span>
-            <el-icon><Plus /></el-icon>
-          </button>
+          <template v-for="group in GROUPS" :key="group">
+            <div class="palette-group">{{ group }}</div>
+            <button
+              v-for="def in NODE_DEFS.filter((item) => item.group === group)"
+              :key="def.type"
+              type="button"
+              class="palette-item"
+              :style="{ '--node-color': def.color }"
+              @click="addNode(def.type)"
+            >
+              <span class="palette-item__dot" />
+              <span class="palette-item__text">
+                <strong>{{ def.label }}</strong>
+                <span>{{ def.desc }}</span>
+              </span>
+              <el-icon><Plus /></el-icon>
+            </button>
+          </template>
           <p class="palette-hint">
-            拖节点标题栏移动位置；从节点右侧圆点拖到另一个节点左侧圆点即可连线；选中节点按 Delete 删除。
+            拖节点标题栏移动；从右侧圆点（IF / 循环有多个出口）拖到目标左侧圆点连线；点击连线删除；选中节点按 Delete 删除。
           </p>
         </div>
       </aside>
@@ -474,24 +735,35 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               :key="node.id"
               class="node"
               :class="{ 'is-selected': selectedId === node.id }"
-              :style="{ left: `${node.x}px`, top: `${node.y}px`, width: `${NODE_W}px`, height: `${NODE_H}px`, '--node-color': typeMeta(node.type).color }"
+              :style="{
+                left: `${node.x}px`,
+                top: `${node.y}px`,
+                width: `${NODE_W}px`,
+                height: `${NODE_H}px`,
+                '--node-color': typeDef(node.type).color
+              }"
               @click.stop="selectNode(node)"
             >
               <header class="node__head" @pointerdown="onNodePointerDown($event, node)">
-                <span class="node__type">{{ typeMeta(node.type).label }}</span>
+                <span class="node__type">{{ typeDef(node.type).label }}</span>
                 <span class="node__title" :title="node.title">{{ node.title }}</span>
               </header>
               <div class="node__body">
-                <template v-if="node.type === 'agent'">
-                  <span class="node__agent">{{ node.config.agentName || '未选择 Agent' }}</span>
-                  <span class="node__task">{{ node.config.task || '（没有任务内容）' }}</span>
-                </template>
-                <template v-else>
-                  <span class="node__task">{{ node.config.note || typeMeta(node.type).desc }}</span>
-                </template>
+                <span class="node__agent">{{ nodeSummary(node).title }}</span>
+                <span class="node__task">{{ nodeSummary(node).sub }}</span>
               </div>
               <span class="port port--in" @pointerup.stop="finishConnect($event, node)" />
-              <span class="port port--out" @pointerdown.stop="startConnect($event, node)" />
+              <span
+                v-for="output in typeDef(node.type).outputs"
+                :key="output.port"
+                class="port port--out"
+                :class="{ 'port--multi': typeDef(node.type).outputs.length > 1 }"
+                :style="{ top: `${outputPortY(node, output.port) - node.y}px` }"
+                :title="output.label"
+                @pointerdown.stop="startConnect($event, node, output.port)"
+              >
+                <em v-if="typeDef(node.type).outputs.length > 1" class="port__label">{{ output.label }}</em>
+              </span>
             </article>
           </div>
         </div>
@@ -524,10 +796,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                   <el-input v-model="selectedNode.title" maxlength="60" @input="markDirty" />
                 </el-form-item>
                 <el-form-item label="类型">
-                  <el-tag :color="typeMeta(selectedNode.type).color" effect="dark" style="color: #fff">
-                    {{ typeMeta(selectedNode.type).label }}
+                  <el-tag :color="typeDef(selectedNode.type).color" effect="dark" style="color: #fff">
+                    {{ typeDef(selectedNode.type).label }}
                   </el-tag>
+                  <span class="text-muted inspector-type-hint">{{ typeDef(selectedNode.type).desc }}</span>
                 </el-form-item>
+
                 <template v-if="selectedNode.type === 'agent'">
                   <el-form-item label="分配给 Agent">
                     <el-select
@@ -570,13 +844,132 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                     只派发这个任务
                   </el-button>
                 </template>
-                <el-form-item label="备注" class="inspector-note">
+
+                <template v-else-if="selectedNode.type === 'task'">
+                  <el-form-item label="任务内容">
+                    <el-input
+                      v-model="selectedNode.config.task"
+                      type="textarea"
+                      :rows="4"
+                      maxlength="4000"
+                      placeholder="这一步要做什么（运行到这里会在日志里记录）"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'condition'">
+                  <el-form-item label="条件表达式">
+                    <el-input
+                      v-model="selectedNode.config.expression"
+                      type="textarea"
+                      :rows="3"
+                      maxlength="2000"
+                      placeholder="例如：result.score > 0.8"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="运行时走哪个分支（模拟）">
+                    <el-radio-group
+                      :model-value="selectedNode.config.simulatedBranch || 'true'"
+                      @update:model-value="
+                        (value: string | number | boolean | undefined) => {
+                          selectedNode!.config.simulatedBranch = value === 'false' ? 'false' : 'true'
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-radio-button label="true">真</el-radio-button>
+                      <el-radio-button label="false">假</el-radio-button>
+                    </el-radio-group>
+                  </el-form-item>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'loop'">
+                  <el-form-item label="最大循环次数">
+                    <el-input-number
+                      v-model="selectedNode.config.loopCount"
+                      :min="1"
+                      :max="20"
+                      @change="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="循环条件（可选说明）">
+                    <el-input
+                      v-model="selectedNode.config.expression"
+                      maxlength="500"
+                      placeholder="例如：直到所有部件生成完毕"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'http'">
+                  <el-form-item label="方法">
+                    <el-select v-model="selectedNode.config.method" @change="markDirty">
+                      <el-option v-for="method in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']" :key="method" :label="method" :value="method" />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="URL">
+                    <el-input v-model="selectedNode.config.url" placeholder="https://api.example.com/data" @input="markDirty" />
+                  </el-form-item>
+                  <el-form-item label="Headers（JSON）">
+                    <el-input
+                      v-model="selectedNode.config.headers"
+                      type="textarea"
+                      :rows="2"
+                      placeholder='{"Authorization": "Bearer xxx"}'
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="Body（JSON / 文本）">
+                    <el-input
+                      v-model="selectedNode.config.body"
+                      type="textarea"
+                      :rows="3"
+                      placeholder='{"name": "demo"}'
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'mcp'">
+                  <el-form-item label="MCP 服务（名称 / 地址）">
+                    <el-input v-model="selectedNode.config.server" placeholder="例如：filesystem / http://127.0.0.1:3001" @input="markDirty" />
+                  </el-form-item>
+                  <el-form-item label="工具名">
+                    <el-input v-model="selectedNode.config.tool" placeholder="例如：read_file" @input="markDirty" />
+                  </el-form-item>
+                  <el-form-item label="参数（JSON）">
+                    <el-input
+                      v-model="selectedNode.config.args"
+                      type="textarea"
+                      :rows="3"
+                      placeholder='{"path": "C:/project"}'
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'delay'">
+                  <el-form-item label="等待毫秒">
+                    <el-input-number
+                      v-model="selectedNode.config.delayMs"
+                      :min="0"
+                      :max="60000"
+                      :step="500"
+                      @change="markDirty"
+                    />
+                  </el-form-item>
+                </template>
+
+                <el-form-item v-if="selectedNode.type !== 'agent'" label="备注">
                   <el-input
                     v-model="selectedNode.config.note"
                     type="textarea"
                     :rows="3"
                     maxlength="2000"
-                    placeholder="补充说明（任务 / 人工确认节点用）"
+                    placeholder="补充说明"
                     @input="markDirty"
                   />
                 </el-form-item>
@@ -613,7 +1006,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       </aside>
     </div>
 
-    <section v-if="sidebarTab === 'inspector'" class="editor-footer">
+    <section class="editor-footer">
       <span class="text-muted">{{ flowDesc || '流程说明' }}</span>
       <el-input v-model="flowDesc" size="small" placeholder="流程说明（可选）" class="editor-footer__desc" @input="markDirty" />
     </section>
@@ -658,7 +1051,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr) 320px;
+  grid-template-columns: 216px minmax(0, 1fr) 330px;
   gap: 10px;
 }
 
@@ -672,8 +1065,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 .palette-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   overflow-y: auto;
+}
+
+.palette-group {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  letter-spacing: 0.04em;
 }
 
 .palette-item {
@@ -716,7 +1116,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .palette-hint {
-  margin: 8px 0 0;
+  margin: 8px 0 2px;
   font-size: 10.5px;
   line-height: 1.7;
   color: var(--text-tertiary);
@@ -829,8 +1229,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .node__agent {
-  color: var(--accent);
+  color: var(--node-color);
   font-size: 11px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .node__task {
@@ -862,6 +1266,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   cursor: crosshair;
 }
 
+.port--multi {
+  right: -7px;
+}
+
+.port__label {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--node-color) 22%, var(--bg-surface));
+  color: var(--text-secondary);
+  font-size: 9.5px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
 .inspector-body {
   flex: 1;
   min-height: 0;
@@ -889,8 +1311,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   color: #fff;
 }
 
-.inspector-note {
-  margin-top: 6px;
+.inspector-type-hint {
+  margin-left: 8px;
+  font-size: 10.5px;
 }
 
 .run-log {
@@ -901,7 +1324,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   font-size: 11px;
   line-height: 1.7;
   color: var(--text-secondary);
-  max-height: 150px;
+  max-height: 190px;
   overflow-y: auto;
 }
 
@@ -977,7 +1400,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 @media (max-width: 1200px) {
   .editor-body {
-    grid-template-columns: 170px minmax(0, 1fr) 280px;
+    grid-template-columns: 180px minmax(0, 1fr) 290px;
   }
 }
 </style>
