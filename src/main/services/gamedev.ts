@@ -57,7 +57,8 @@ function normalizeFlow(flow: GameFlow): GameFlow {
             size: Math.max(0, Math.round(Number(file?.size) || 0))
           }))
           .filter((file) => file.path),
-        targetDir: String(node.config?.targetDir ?? '').slice(0, 1000)
+        targetDir: String(node.config?.targetDir ?? '').slice(0, 1000),
+        useUpstreamImages: node.config?.useUpstreamImages !== false
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

@@ -103,6 +103,8 @@ export const IPC = {
     removeBatch: 'media:remove-batch'
   },
   comfy: {
+    uploadPath: 'comfy:upload-path',
+    uploadUrl: 'comfy:upload-url',
     status: 'comfy:status',
     workflows: 'comfy:workflows',
     parse: 'comfy:parse',

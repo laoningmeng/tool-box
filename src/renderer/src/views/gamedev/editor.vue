@@ -693,11 +693,13 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
         title: config.model || 'deepseek-chat',
         sub: config.task || '（没有提示词）'
       }
-    case 'comfy':
+    case 'comfy': {
+      const inputs = config.useUpstreamImages === false ? 0 : imageInputNodes(node).length
       return {
         title: config.workflowName || '未选择流程',
-        sub: `${config.mode === 'remote' ? config.baseUrl || '远程地址未填' : '本地 ComfyUI'}`
+        sub: `${config.mode === 'remote' ? config.baseUrl || '远程地址未填' : '本地 ComfyUI'}${inputs ? ` · 入参 ${inputs}` : ''}`
       }
+    }
     case 'delay':
       return { title: `等待 ${config.delayMs ?? 1000} ms`, sub: '执行到此处会暂停' }
     case 'task':
@@ -800,6 +802,60 @@ async function loadSideData(): Promise<void> {
 
 function edgesFrom(node: GameFlowNode): GameFlowEdge[] {
   return edges.value.filter((edge) => edge.from === node.id)
+}
+
+function incomingNodes(node: GameFlowNode): GameFlowNode[] {
+  return edges.value
+    .filter((edge) => edge.to === node.id)
+    .map((edge) => nodes.value.find((item) => item.id === edge.from))
+    .filter((item): item is GameFlowNode => Boolean(item))
+}
+
+/** 能作为 ComfyUI 图片入参的上游节点（图片 / 文件上传） */
+function imageInputNodes(node: GameFlowNode): GameFlowNode[] {
+  return incomingNodes(node).filter((item) => item.type === 'image' || item.type === 'upload')
+}
+
+/** 收集上游连线节点提供的参考图，上传到 ComfyUI input，返回文件名列表 */
+async function collectUpstreamImages(node: GameFlowNode): Promise<string[]> {
+  const names: string[] = []
+  const sources = incomingNodes(node)
+  if (!sources.length) return names
+  for (const source of sources) {
+    if (source.type === 'image') {
+      const kind = source.config.imageKind ?? 'media'
+      const ref = source.config.imageRef ?? ''
+      if (!ref) continue
+      runLog.value.push(`  · 入参：上传图片「${source.config.imageName || ref}」（${kind}）`)
+      let result: { ok: boolean; name?: string; error?: string } = { ok: false }
+      if (kind === 'media') {
+        const item = mediaItems.value.find((entry) => entry.id === ref)
+        if (!item) {
+          runLog.value.push('    ✗ 媒体库里找不到这张图')
+          continue
+        }
+        result = await window.api.comfy.uploadOutput(item.filename, item.subfolder ?? '')
+      } else if (kind === 'file') {
+        result = await window.api.comfy.uploadPath(ref)
+      } else {
+        result = await window.api.comfy.uploadUrl(ref)
+      }
+      if (result.ok && result.name) names.push(result.name)
+      else runLog.value.push(`    ✗ ${result.error || '上传失败'}`)
+    } else if (source.type === 'upload') {
+      const imageFiles = (source.config.files ?? []).filter((file) =>
+        /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name || file.path)
+      )
+      for (const file of imageFiles) {
+        runLog.value.push(`  · 入参：上传文件「${file.name}」`)
+        const result = await window.api.comfy.uploadPath(file.path)
+        if (result.ok && result.name) names.push(result.name)
+        else runLog.value.push(`    ✗ ${result.error || '上传失败'}`)
+      }
+    }
+    if (names.length >= 4) break
+  }
+  return names.slice(0, 4)
 }
 
 async function dispatchNode(node: GameFlowNode): Promise<boolean> {
@@ -1024,6 +1080,9 @@ async function runComfyNode(node: GameFlowNode): Promise<void> {
   const prompt = node.config.task || ''
   if (node.config.mode === 'remote') {
     const baseUrl = node.config.baseUrl || ''
+    if (node.config.useUpstreamImages !== false && incomingNodes(node).length) {
+      runLog.value.push('  ! 远程模式暂不支持上传上游参考图，仅传提示词')
+    }
     runLog.value.push(`  → 远程 ComfyUI：${baseUrl} · 流程 ${node.config.workflowName || workflowId}`)
     const result = await window.api.gameDev.comfyRun({ baseUrl, workflowId, prompt })
     runLog.value.push(`  ${result.ok ? '✓' : '✗'} ${result.message}`)
@@ -1031,7 +1090,15 @@ async function runComfyNode(node: GameFlowNode): Promise<void> {
   }
   runLog.value.push(`  → 本地 ComfyUI：流程 ${node.config.workflowName || workflowId}`)
   try {
-    const { jobId } = await window.api.comfy.run({ workflowId, inputs: { prompt } })
+    let images: string[] = []
+    if (node.config.useUpstreamImages !== false && incomingNodes(node).length) {
+      images = await collectUpstreamImages(node)
+      runLog.value.push(`  · 入参参考图：${images.length} 张`)
+    }
+    const { jobId } = await window.api.comfy.run({
+      workflowId,
+      inputs: images.length ? { prompt, images } : { prompt }
+    })
     const deadline = Date.now() + 240000
     while (Date.now() < deadline) {
       await new Promise((resolve) => setTimeout(resolve, 1500))
@@ -1919,6 +1986,38 @@ onBeforeUnmount(() => {
                       />
                     </el-select>
                   </el-form-item>
+                  <el-form-item label="入参（来自连线的上游节点）">
+                    <el-switch
+                      :model-value="selectedNode.config.useUpstreamImages !== false"
+                      active-text="使用上游参考图"
+                      size="small"
+                      @update:model-value="
+                        (value: string | number | boolean) => {
+                          selectedNode!.config.useUpstreamImages = Boolean(value)
+                          markDirty()
+                        }
+                      "
+                    />
+                  </el-form-item>
+                  <div v-if="imageInputNodes(selectedNode).length" class="comfy-inputs">
+                    <div v-for="source in imageInputNodes(selectedNode)" :key="source.id" class="comfy-input-row">
+                      <span class="comfy-input-row__type" :style="{ background: typeDef(source.type).color }">
+                        {{ typeDef(source.type).label }}
+                      </span>
+                      <span class="comfy-input-row__name">{{ source.title }}</span>
+                      <span class="comfy-input-row__info">
+                        <template v-if="source.type === 'image'">1 张图</template>
+                        <template v-else-if="source.type === 'upload'">
+                          {{ (source.config.files ?? []).length }} 个文件
+                        </template>
+                        <template v-else>不作为图片入参</template>
+                      </span>
+                    </div>
+                  </div>
+                  <p v-else class="agent-hint">
+                    把「图片」或「文件上传」节点连到本节点，运行时会自动上传这些文件到 ComfyUI 的 input，并按连线顺序
+                    填到流程的 LoadImage（参考图）节点上（最多 4 张，图生图 / 3 参考图流程直接可用）。
+                  </p>
                   <el-form-item label="提示词（覆盖流程里的正向提示词）">
                     <el-input
                       v-model="selectedNode.config.task"
@@ -2535,6 +2634,45 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   font-size: 10.5px;
+}
+
+.comfy-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.comfy-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 10.5px;
+}
+
+.comfy-input-row__type {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 9.5px;
+}
+
+.comfy-input-row__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comfy-input-row__info {
+  flex: none;
+  color: var(--text-tertiary);
 }
 
 .llm-key-row {

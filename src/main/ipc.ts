@@ -45,7 +45,9 @@ import {
   getPsdLayers,
   listOutputFiles,
   uploadImage,
+  uploadLocalPath,
   uploadOutputForComfy,
+  uploadRemoteUrl,
   openComfy,
   injectInputs,
   prepareGraphForRun
@@ -471,6 +473,8 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.comfy.uploadOutput, (_event, filename: string, subfolder: string) =>
     uploadOutputForComfy(filename, subfolder)
   )
+  ipcMain.handle(IPC.comfy.uploadPath, (_event, filePath: string) => uploadLocalPath(filePath))
+  ipcMain.handle(IPC.comfy.uploadUrl, (_event, url: string) => uploadRemoteUrl(url))
   ipcMain.handle(IPC.comfy.output, (_event, filename: string, subfolder: string, storage?: string) =>
     getOutput(filename, subfolder, storage)
   )

@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { BrowserWindow, dialog, shell } from 'electron'
 import type {
@@ -172,6 +174,60 @@ export async function uploadOutputForComfy(
   })
   if (!data.item?.name) throw new Error('上传失败')
   return { ok: true, name: data.item.name }
+}
+
+/** 把本地任意文件上传到 ComfyUI 的 input 目录（流程引擎入参用） */
+export async function uploadLocalPath(
+  filePath: string
+): Promise<{ ok: boolean; name?: string; error?: string }> {
+  const target = String(filePath ?? '').trim()
+  if (!target || !fs.existsSync(target)) {
+    return { ok: false, error: '文件不存在' }
+  }
+  try {
+    await ensureBackend()
+    const data = await pythonRunner.request<ApiEnvelope<{ name?: string }>>({
+      method: 'POST',
+      path: '/api/comfy/upload',
+      body: { path: target },
+      timeout: 120000
+    })
+    if (!data.item?.name) return { ok: false, error: '上传失败' }
+    return { ok: true, name: data.item.name }
+  } catch (error) {
+    return { ok: false, error: (error as Error).message }
+  }
+}
+
+/** 下载远程图片再上传到 ComfyUI input（流程引擎入参用） */
+export async function uploadRemoteUrl(
+  url: string
+): Promise<{ ok: boolean; name?: string; error?: string }> {
+  const target = String(url ?? '').trim()
+  if (!/^https?:\/\//i.test(target)) return { ok: false, error: 'URL 必须以 http(s):// 开头' }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 30000)
+  let tempPath = ''
+  try {
+    const response = await fetch(target, { signal: controller.signal })
+    if (!response.ok) return { ok: false, error: `HTTP ${response.status}` }
+    const buffer = Buffer.from(await response.arrayBuffer())
+    const baseName = target.split('/').pop()?.split('?')[0] || 'input.png'
+    tempPath = path.join(os.tmpdir(), `gameflow_${Date.now().toString(36)}_${baseName}`)
+    fs.writeFileSync(tempPath, buffer)
+    return await uploadLocalPath(tempPath)
+  } catch (error) {
+    return { ok: false, error: (error as Error).message }
+  } finally {
+    clearTimeout(timer)
+    if (tempPath) {
+      try {
+        fs.unlinkSync(tempPath)
+      } catch {
+        /* ignore */
+      }
+    }
+  }
 }
 
 /** 解析 PSD 图层清单（角色拆分结果的分层预览） */

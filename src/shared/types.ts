@@ -333,6 +333,8 @@ export interface GameFlowNodeConfig {
   /** upload：文件列表 / 运行时复制到的目标目录 */
   files?: GameFlowFile[]
   targetDir?: string
+  /** comfy：是否把上游连线的图片/文件节点作为参考图入参 */
+  useUpstreamImages?: boolean
 }
 
 export interface GameFlowNode {
@@ -984,6 +986,10 @@ export interface ComfyApi {
   uploadImage(): Promise<{ ok: boolean; canceled?: boolean; name?: string }>
   /** 把媒体库（ComfyUI output）里的图片复制到 input，作为参考图 */
   uploadOutput(filename: string, subfolder: string): Promise<{ ok: boolean; name?: string }>
+  /** 把本地文件上传到 ComfyUI input（流程节点入参） */
+  uploadPath(path: string): Promise<{ ok: boolean; name?: string; error?: string }>
+  /** 下载远程图片并上传到 ComfyUI input（流程节点入参） */
+  uploadUrl(url: string): Promise<{ ok: boolean; name?: string; error?: string }>
   /** 列出 ComfyUI 输出目录里的文件（PSD 等） */
   outputFiles(ext?: string, since?: number): Promise<ComfyOutputFileList>
   /** 解析 PSD 图层清单 + 缩略图 */

@@ -176,6 +176,10 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.comfy.uploadImage),
     uploadOutput: (filename: string, subfolder: string): Promise<{ ok: boolean; name?: string }> =>
       ipcRenderer.invoke(IPC.comfy.uploadOutput, filename, subfolder),
+    uploadPath: (filePath: string): Promise<{ ok: boolean; name?: string; error?: string }> =>
+      ipcRenderer.invoke(IPC.comfy.uploadPath, filePath),
+    uploadUrl: (url: string): Promise<{ ok: boolean; name?: string; error?: string }> =>
+      ipcRenderer.invoke(IPC.comfy.uploadUrl, url),
     outputFiles: (ext?: string, since?: number): Promise<ComfyOutputFileList> =>
       ipcRenderer.invoke(IPC.comfy.outputFiles, ext, since),
     psdLayers: (filename: string, subfolder: string, thumb?: number): Promise<PsdLayerSheet> =>
