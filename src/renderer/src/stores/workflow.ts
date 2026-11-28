@@ -62,7 +62,9 @@ export const useWorkflowStore = defineStore('workflow', () => {
   }
 
   async function upload(payload: Parameters<typeof window.api.comfy.uploadWorkflow>[0]): Promise<ComfyWorkflow> {
-    const item = await window.api.comfy.uploadWorkflow(payload)
+    // graph / tags 可能是 Vue 响应式代理，IPC structured clone 会报 "could not be cloned"，先转纯数据
+    const plain = JSON.parse(JSON.stringify(payload)) as Parameters<typeof window.api.comfy.uploadWorkflow>[0]
+    const item = await window.api.comfy.uploadWorkflow(plain)
     await refresh()
     return item
   }
@@ -98,7 +100,8 @@ export const useWorkflowStore = defineStore('workflow', () => {
     job.value = null
     outputs.value = []
     try {
-      const { jobId } = await window.api.comfy.run({ workflowId: workflow.id, inputs })
+      const plainInputs = JSON.parse(JSON.stringify(inputs)) as ComfyInputs
+    const { jobId } = await window.api.comfy.run({ workflowId: workflow.id, inputs: plainInputs })
       stopPolling()
       timer = setInterval(async () => {
         const current = await window.api.comfy.job(jobId)
