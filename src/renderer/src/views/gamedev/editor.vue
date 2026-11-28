@@ -8,6 +8,8 @@ import {
   Delete,
   Clock,
   Fold,
+  RefreshLeft,
+  RefreshRight,
   FullScreen,
   Expand,
   MagicStick,
@@ -290,6 +292,14 @@ const tasks = ref<AgentTask[]>([])
 const agents = ref<AgentInfo[]>([])
 const runLog = ref<string[]>([])
 const immersive = ref(false)
+/** 撤销 / 重做：快照栈（JSON 字符串） */
+const undoStack = ref<string[]>([])
+const redoStack = ref<string[]>([])
+let historyTimer: number | null = null
+let applyingHistory = false
+
+const canUndo = computed(() => undoStack.value.length > 1)
+const canRedo = computed(() => redoStack.value.length > 0)
 const historyVisible = ref(false)
 const historyList = ref<GameFlow[]>([])
 const historyLoading = ref(false)
@@ -396,8 +406,85 @@ function makeNode(type: GameFlowNodeType, title?: string): GameFlowNode {
   }
 }
 
+function flowSnapshot(): string {
+  return JSON.stringify({
+    nodes: nodes.value,
+    edges: edges.value,
+    selectedId: selectedId.value
+  })
+}
+
+function resetHistory(): void {
+  if (historyTimer !== null) {
+    window.clearTimeout(historyTimer)
+    historyTimer = null
+  }
+  undoStack.value = [flowSnapshot()]
+  redoStack.value = []
+}
+
+/** 把当前画布状态记进撤销栈（400ms 防抖，连续拖拽只记一次） */
+function scheduleHistory(): void {
+  if (applyingHistory) return
+  if (historyTimer !== null) window.clearTimeout(historyTimer)
+  historyTimer = window.setTimeout(() => {
+    historyTimer = null
+    const snapshot = flowSnapshot()
+    if (undoStack.value[undoStack.value.length - 1] === snapshot) return
+    undoStack.value.push(snapshot)
+    if (undoStack.value.length > 50) undoStack.value.shift()
+    redoStack.value = []
+  }, 400)
+}
+
+function applyHistorySnapshot(snapshot: string): void {
+  try {
+    const data = JSON.parse(snapshot) as {
+      nodes: GameFlowNode[]
+      edges: GameFlowEdge[]
+      selectedId: string
+    }
+    applyingHistory = true
+    nodes.value = data.nodes ?? []
+    edges.value = data.edges ?? []
+    selectedId.value = data.selectedId ?? ''
+    applyingHistory = false
+    dirty.value = true
+  } catch {
+    applyingHistory = false
+  }
+}
+
+function undo(): void {
+  if (historyTimer !== null) {
+    window.clearTimeout(historyTimer)
+    historyTimer = null
+    const snapshot = flowSnapshot()
+    if (undoStack.value[undoStack.value.length - 1] !== snapshot) undoStack.value.push(snapshot)
+  }
+  if (undoStack.value.length <= 1) {
+    ElMessage.info('没有可撤销的操作了')
+    return
+  }
+  const current = undoStack.value.pop()
+  if (current) redoStack.value.push(current)
+  const previous = undoStack.value[undoStack.value.length - 1]
+  if (previous) applyHistorySnapshot(previous)
+}
+
+function redo(): void {
+  const next = redoStack.value.pop()
+  if (!next) {
+    ElMessage.info('没有可重做的操作了')
+    return
+  }
+  undoStack.value.push(next)
+  applyHistorySnapshot(next)
+}
+
 function markDirty(): void {
   dirty.value = true
+  scheduleHistory()
 }
 
 function formatTime(iso: string): string {
@@ -999,6 +1086,7 @@ async function loadFlow(): Promise<void> {
     if (node.type === 'video' && node.config.videoRef) void loadVideoPreview(node)
   }
   dirty.value = false
+  resetHistory()
   if (nodes.value.length) requestAnimationFrame(() => fitView())
   if (!nodes.value.length) {
     const start = makeNode('start')
@@ -1021,6 +1109,7 @@ async function loadFlow(): Promise<void> {
       { id: 'edge_seed_3', from: agent.id, to: end.id, fromPort: 'out' }
     ]
     dirty.value = true
+    resetHistory()
   }
 }
 
@@ -2103,6 +2192,19 @@ function onKeydown(event: KeyboardEvent): void {
   const mod = event.ctrlKey || event.metaKey
 
   // 保存 / 运行 / 复制：输入框里也生效
+  if (mod && event.key.toLowerCase() === 'z') {
+    if (inField) return
+    event.preventDefault()
+    if (event.shiftKey) redo()
+    else undo()
+    return
+  }
+  if (mod && event.key.toLowerCase() === 'y') {
+    if (inField) return
+    event.preventDefault()
+    redo()
+    return
+  }
   if (mod && event.key.toLowerCase() === 's') {
     event.preventDefault()
     void save()
@@ -2240,6 +2342,8 @@ onBeforeUnmount(() => {
         <span v-if="dirty" class="dirty-dot" title="未保存">● 未保存</span>
       </div>
       <div class="page-actions">
+        <el-button :icon="RefreshLeft" :disabled="!canUndo" title="撤销（Ctrl+Z）" @click="undo">撤销</el-button>
+        <el-button :icon="RefreshRight" :disabled="!canRedo" title="重做（Ctrl+Y）" @click="redo">重做</el-button>
         <el-button :icon="Clock" @click="openHistory">历史版本</el-button>
         <el-button :icon="MagicStick" @click="autoLayout">自动整理</el-button>
         <el-button :loading="saving" @click="save">保存</el-button>
@@ -2312,6 +2416,8 @@ onBeforeUnmount(() => {
                 <el-button size="small">快捷键</el-button>
               </template>
               <div class="shortcut-list">
+                <div class="shortcut-row"><kbd>Ctrl</kbd><kbd>Z</kbd><span>撤销上一步操作</span></div>
+                <div class="shortcut-row"><kbd>Ctrl</kbd><kbd>Y</kbd><span>重做（Ctrl+Shift+Z 同效）</span></div>
                 <div class="shortcut-row"><kbd>Ctrl</kbd><kbd>S</kbd><span>保存流程</span></div>
                 <div class="shortcut-row"><kbd>Ctrl</kbd><kbd>Enter</kbd><span>运行流程</span></div>
                 <div class="shortcut-row"><kbd>Ctrl</kbd><kbd>D</kbd><span>复制选中节点</span></div>
