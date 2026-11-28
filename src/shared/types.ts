@@ -286,6 +286,7 @@ export type GameFlowNodeType =
   | 'comfy'
   | 'llm'
   | 'image'
+  | 'upload'
   | 'delay'
   | 'end'
 
@@ -329,6 +330,9 @@ export interface GameFlowNodeConfig {
   imageKind?: 'media' | 'file' | 'url'
   imageRef?: string
   imageName?: string
+  /** upload：文件列表 / 运行时复制到的目标目录 */
+  files?: GameFlowFile[]
+  targetDir?: string
 }
 
 export interface GameFlowNode {
@@ -400,6 +404,32 @@ export interface GameHttpResponse {
   error?: string
 }
 
+export interface GameFlowFile {
+  path: string
+  name: string
+  size: number
+}
+
+export interface GameFilePickResult {
+  ok: boolean
+  canceled?: boolean
+  files: GameFlowFile[]
+  error?: string
+}
+
+export interface GameFileCopyInput {
+  paths: string[]
+  targetDir: string
+}
+
+export interface GameFileCopyResult {
+  ok: boolean
+  copied: string[]
+  errors: string[]
+  targetDir?: string
+  error?: string
+}
+
 export interface GameImagePickResult {
   ok: boolean
   canceled?: boolean
@@ -459,6 +489,8 @@ export interface GameDevApi {
   pickImage(): Promise<GameImagePickResult>
   resolveImage(input: GameImageResolveInput): Promise<GameImageResolveResult>
   saveImage(input: GameImageSaveInput): Promise<GameImageSaveResult>
+  pickFiles(): Promise<GameFilePickResult>
+  copyFiles(input: GameFileCopyInput): Promise<GameFileCopyResult>
 }
 
 /** Agent 管理：本机编码 Agent 的检测结果 */

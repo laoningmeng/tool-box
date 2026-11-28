@@ -155,6 +155,15 @@ const NODE_DEFS: NodeDef[] = [
     defaults: { imageKind: 'media', imageRef: '', imageName: '' }
   },
   {
+    type: 'upload',
+    label: '文件上传',
+    color: '#84cc16',
+    desc: '选择本地文件，运行时复制到指定目录',
+    group: '工具',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { files: [], targetDir: '' }
+  },
+  {
     type: 'delay',
     label: '延时等待',
     color: '#64748b',
@@ -172,6 +181,13 @@ const MIN_NODE_W = 140
 const MIN_NODE_H = 80
 const MAX_NODE_W = 560
 const MAX_NODE_H = 420
+
+function formatFileSize(bytes: number): string {
+  if (!bytes) return '0 B'
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
 
 function nodeWidth(node: GameFlowNode): number {
   return Math.max(MIN_NODE_W, Math.min(MAX_NODE_W, node.width ?? NODE_W))
@@ -568,6 +584,11 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
       return { title: `${config.method || 'GET'} 请求`, sub: config.url || '（未填 URL）' }
     case 'mcp':
       return { title: config.server || '未填 MCP 服务', sub: config.tool || '（未填工具名）' }
+    case 'upload':
+      return {
+        title: `${(config.files ?? []).length} 个文件`,
+        sub: config.targetDir || (config.files ?? []).map((f) => f.name).slice(0, 2).join('、') || '（还没选文件）'
+      }
     case 'image':
       return {
         title: node.config.imageName || '未选择图片',
@@ -763,6 +784,26 @@ async function loadImagePreview(node: GameFlowNode): Promise<void> {
   }
 }
 
+async function pickUploadFiles(node: GameFlowNode): Promise<void> {
+  const result = await window.api.gameDev.pickFiles()
+  if (!result.ok) {
+    if (result.error) ElMessage.error(result.error)
+    return
+  }
+  const existing = new Set((node.config.files ?? []).map((file) => file.path))
+  const merged = [...(node.config.files ?? [])]
+  for (const file of result.files) {
+    if (!existing.has(file.path)) merged.push(file)
+  }
+  node.config.files = merged.slice(0, 50)
+  markDirty()
+}
+
+function removeUploadFile(node: GameFlowNode, filePath: string): void {
+  node.config.files = (node.config.files ?? []).filter((file) => file.path !== filePath)
+  markDirty()
+}
+
 async function pickImageFile(): Promise<void> {
   const node = selectedNode.value
   if (!node) return
@@ -855,6 +896,30 @@ async function saveLlmKey(): Promise<void> {
   }
 }
 
+async function runUploadNode(node: GameFlowNode): Promise<void> {
+  const files = node.config.files ?? []
+  runLog.value.push(`  · 文件节点：${files.length} 个文件`)
+  if (!files.length) {
+    runLog.value.push('  ✗ 还没有选择文件')
+    return
+  }
+  const targetDir = (node.config.targetDir ?? '').trim()
+  if (!targetDir) {
+    runLog.value.push(`  · 没有填目标目录，仅登记：${files.map((f) => f.name).join(', ')}`)
+    return
+  }
+  const result = await window.api.gameDev.copyFiles({
+    paths: files.map((file) => file.path),
+    targetDir
+  })
+  if (!result.ok) {
+    runLog.value.push(`  ✗ 复制失败：${result.error || result.errors.join(' / ') || '未知错误'}`)
+    return
+  }
+  runLog.value.push(`  ✓ 已复制 ${result.copied.length} 个文件 → ${result.targetDir}`)
+  for (const error of result.errors.slice(0, 3)) runLog.value.push(`  ! ${error}`)
+}
+
 async function runComfyNode(node: GameFlowNode): Promise<void> {
   const workflowId = node.config.workflowId ?? ''
   if (!workflowId) {
@@ -912,6 +977,9 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       runLog.value.push(
         `  · MCP 调用 ${node.config.server || '（未填服务）'} / ${node.config.tool || '（未填工具）'}（参数见节点配置；接入 MCP 客户端后可真实执行）`
       )
+      break
+    case 'upload':
+      await runUploadNode(node)
       break
     case 'comfy':
       await runComfyNode(node)
@@ -1526,6 +1594,30 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                       @input="markDirty"
                     />
                   </el-form-item>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'upload'">
+                  <el-form-item label="本地文件">
+                    <el-button size="small" @click="pickUploadFiles(selectedNode)">选择文件…（可多选）</el-button>
+                    <span class="text-muted inspector-type-hint">{{ (selectedNode.config.files ?? []).length }} 个</span>
+                  </el-form-item>
+                  <div v-if="(selectedNode.config.files ?? []).length" class="file-list">
+                    <div v-for="file in selectedNode.config.files ?? []" :key="file.path" class="file-row">
+                      <span class="file-row__name mono" :title="file.path">{{ file.name }}</span>
+                      <span class="file-row__size num">{{ formatFileSize(file.size) }}</span>
+                      <el-button link type="danger" size="small" :icon="Close" @click="removeUploadFile(selectedNode, file.path)" />
+                    </div>
+                  </div>
+                  <el-form-item label="运行时复制到目录（可选）">
+                    <el-input
+                      v-model="selectedNode.config.targetDir"
+                      placeholder="例如：D:/project/assets/refs"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <p class="agent-hint">
+                    选中的文件随流程保存（只记路径）；运行到该节点时，如果填了目标目录就把文件复制过去（同名自动加时间后缀）。
+                  </p>
                 </template>
 
                 <template v-else-if="selectedNode.type === 'image'">
@@ -2216,6 +2308,39 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-radius: 4px;
   margin-bottom: 2px;
   display: block;
+}
+
+.file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 10.5px;
+}
+
+.file-row__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-row__size {
+  flex: none;
+  color: var(--text-tertiary);
 }
 
 .image-file-row {

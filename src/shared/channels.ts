@@ -79,7 +79,9 @@ export const IPC = {
     comfyRun: 'game-dev:comfy-run',
     pickImage: 'game-dev:pick-image',
     resolveImage: 'game-dev:resolve-image',
-    saveImage: 'game-dev:save-image'
+    saveImage: 'game-dev:save-image',
+    pickFiles: 'game-dev:pick-files',
+    copyFiles: 'game-dev:copy-files'
   },
   agent: {
     list: 'agent:list',

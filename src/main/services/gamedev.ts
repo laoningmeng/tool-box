@@ -48,7 +48,16 @@ function normalizeFlow(flow: GameFlow): GameFlow {
           ? node.config.imageKind
           : 'media') as 'media' | 'file' | 'url',
         imageRef: String(node.config?.imageRef ?? '').slice(0, 1000),
-        imageName: String(node.config?.imageName ?? '').slice(0, 200)
+        imageName: String(node.config?.imageName ?? '').slice(0, 200),
+        files: (Array.isArray(node.config?.files) ? node.config.files : [])
+          .slice(0, 50)
+          .map((file) => ({
+            path: String(file?.path ?? '').slice(0, 1000),
+            name: String(file?.name ?? '').slice(0, 200),
+            size: Math.max(0, Math.round(Number(file?.size) || 0))
+          }))
+          .filter((file) => file.path),
+        targetDir: String(node.config?.targetDir ?? '').slice(0, 1000)
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))
