@@ -232,6 +232,8 @@ const keySaving = ref(false)
 
 const canvasRef = ref<HTMLElement | null>(null)
 const canvasScrollRef = ref<HTMLElement | null>(null)
+const spacePressed = ref(false)
+const panning = ref<{ startX: number; startY: number; left: number; top: number } | null>(null)
 const connecting = ref<{ from: string; fromPort: string; x: number; y: number } | null>(null)
 const dragging = ref<{ id: string; offsetX: number; offsetY: number } | null>(null)
 const resizing = ref<{ id: string; startX: number; startY: number; width: number; height: number } | null>(
@@ -335,6 +337,57 @@ function resetZoom(): void {
   scale.value = 1
 }
 
+/** 滚轮缩放：以鼠标位置为中心 */
+function onCanvasWheel(event: WheelEvent): void {
+  const container = canvasScrollRef.value
+  if (!container) return
+  event.preventDefault()
+  const rect = container.getBoundingClientRect()
+  const mouseX = event.clientX - rect.left
+  const mouseY = event.clientY - rect.top
+  const canvasX = (container.scrollLeft + mouseX) / scale.value
+  const canvasY = (container.scrollTop + mouseY) / scale.value
+  const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1
+  const next = clampScale(scale.value * factor)
+  if (next === scale.value) return
+  scale.value = next
+  requestAnimationFrame(() => {
+    container.scrollLeft = canvasX * next - mouseX
+    container.scrollTop = canvasY * next - mouseY
+  })
+}
+
+/** 空格 + 鼠标拖动画布 */
+function onCanvasPanStart(event: PointerEvent): void {
+  if (!spacePressed.value || event.button !== 0) return
+  const container = canvasScrollRef.value
+  if (!container) return
+  panning.value = {
+    startX: event.clientX,
+    startY: event.clientY,
+    left: container.scrollLeft,
+    top: container.scrollTop
+  }
+  container.setPointerCapture?.(event.pointerId)
+  event.preventDefault()
+}
+
+function onCanvasPanMove(event: PointerEvent): void {
+  const state = panning.value
+  const container = canvasScrollRef.value
+  if (!state || !container) return
+  container.scrollLeft = state.left - (event.clientX - state.startX)
+  container.scrollTop = state.top - (event.clientY - state.startY)
+}
+
+function onCanvasPanEnd(event?: PointerEvent): void {
+  const container = canvasScrollRef.value
+  if (container && event && container.hasPointerCapture?.(event.pointerId)) {
+    container.releasePointerCapture(event.pointerId)
+  }
+  panning.value = null
+}
+
 function scrollCanvasBy(dx: number, dy: number): void {
   const el = canvasScrollRef.value
   if (!el) return
@@ -434,7 +487,7 @@ function inputPortY(node: GameFlowNode): number {
 /* ------------------------------ 拖拽节点 ------------------------------ */
 
 function onNodePointerDown(event: PointerEvent, node: GameFlowNode): void {
-  if (event.button !== 0) return
+  if (event.button !== 0 || spacePressed.value) return
   const target = event.target as HTMLElement
   if (target.closest('.port')) return
   const rect = canvasRef.value?.getBoundingClientRect()
@@ -505,6 +558,7 @@ function endResize(event?: PointerEvent): void {
 /* ------------------------------ 连线 ------------------------------ */
 
 function startConnect(event: PointerEvent, node: GameFlowNode, port: string): void {
+  if (spacePressed.value) return
   event.stopPropagation()
   const rect = canvasRef.value?.getBoundingClientRect()
   if (!rect) return
@@ -1124,6 +1178,12 @@ function onKeydown(event: KeyboardEvent): void {
   }
   if (inField) return
 
+  if (event.code === 'Space') {
+    event.preventDefault()
+    spacePressed.value = true
+    return
+  }
+
   if (event.key === 'Escape') {
     connecting.value = null
     if (immersive.value) immersive.value = false
@@ -1194,11 +1254,29 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
+function onKeyup(event: KeyboardEvent): void {
+  if (event.code === 'Space') {
+    spacePressed.value = false
+    panning.value = null
+  }
+}
+
+function onWindowBlur(): void {
+  spacePressed.value = false
+  panning.value = null
+}
+
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('keyup', onKeyup)
+  window.addEventListener('blur', onWindowBlur)
   await Promise.all([loadFlow(), loadSideData()])
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('keyup', onKeyup)
+  window.removeEventListener('blur', onWindowBlur)
+})
 </script>
 
 <template>
@@ -1262,7 +1340,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           </template>
           <p class="palette-hint">
             点组件或拖到画布上添加（数字键 1~9 快速添加）；拖节点标题栏移动；从右侧圆点连线；
-            选中节点用方向键微调、Delete 删除；「快捷键」按钮里有完整命令列表。
+            选中节点用方向键微调、Delete 删除；滚轮缩放画布，按住空格拖动画布平移。
           </p>
         </div>
       </aside>
@@ -1287,7 +1365,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                 <div class="shortcut-row"><kbd>Delete</kbd><span>删除选中节点 / 连线</span></div>
                 <div class="shortcut-row"><kbd>方向键</kbd><span>移动选中节点（无选中时平移画布）</span></div>
                 <div class="shortcut-row"><kbd>Shift</kbd><span>+ 方向键微调 1px</span></div>
+                <div class="shortcut-row"><kbd>滚轮</kbd><span>以鼠标位置为中心缩放画布</span></div>
                 <div class="shortcut-row"><kbd>+</kbd><kbd>−</kbd><span>放大 / 缩小画布</span></div>
+                <div class="shortcut-row"><kbd>空格</kbd><span>按住 + 鼠标拖动 = 平移画布</span></div>
                 <div class="shortcut-row"><kbd>0</kbd><span>缩放回 100%</span></div>
                 <div class="shortcut-row"><kbd>B</kbd><span>适应画布（Fit View）</span></div>
                 <div class="shortcut-row"><kbd>Shift</kbd><kbd>F</kbd><span>适应画布</span></div>
@@ -1298,7 +1378,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </el-popover>
           </div>
         </header>
-        <div ref="canvasScrollRef" class="canvas-scroll">
+        <div
+          ref="canvasScrollRef"
+          class="canvas-scroll"
+          :class="{ 'is-space-pan': spacePressed, 'is-panning': Boolean(panning) }"
+          @wheel.prevent="onCanvasWheel"
+          @pointerdown="onCanvasPanStart"
+          @pointermove="onCanvasPanMove"
+          @pointerup="onCanvasPanEnd"
+          @pointercancel="onCanvasPanEnd"
+        >
           <div
             ref="canvasRef"
             class="canvas"
@@ -2100,6 +2189,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   font-size: 10.5px;
   font-family: inherit;
   text-align: center;
+}
+
+.canvas-scroll.is-space-pan {
+  cursor: grab;
+}
+
+.canvas-scroll.is-space-pan.is-panning {
+  cursor: grabbing;
 }
 
 .canvas-scroll {
