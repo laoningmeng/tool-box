@@ -15,6 +15,8 @@ import type {
   ComfyWorkflow,
   ModelAction,
   ModelActionInput,
+  AgentInfo,
+  AgentLaunchResult,
   ComfyOutputFileList,
   PsdLayerImage,
   PsdLayerSheet,
@@ -172,6 +174,12 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.media.removeMany, ids),
     batches: (): Promise<MediaBatch[]> => ipcRenderer.invoke(IPC.media.batches),
     removeBatch: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.media.removeBatch, id)
+  },
+  agent: {
+    list: (): Promise<AgentInfo[]> => ipcRenderer.invoke(IPC.agent.list),
+    openDir: (target: string): Promise<{ ok: boolean; message?: string }> =>
+      ipcRenderer.invoke(IPC.agent.openDir, target),
+    launch: (id: string): Promise<AgentLaunchResult> => ipcRenderer.invoke(IPC.agent.launch, id)
   },
   spineWorkbench: {
     status: (): Promise<SpineWorkbenchStatus> => ipcRenderer.invoke(IPC.spineWorkbench.status),

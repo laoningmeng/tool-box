@@ -1,0 +1,453 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { CopyDocument, FolderOpened, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import type { AgentInfo } from '@shared/types'
+
+/** Agent 管理：检测本机的 DeepSeek Harness / Codex / ZCode，查看路径与进程，可打开目录、启动 CLI */
+const route = useRoute()
+
+const AGENT_META: Record<string, { name: string; tagline: string; color: string }> = {
+  dsh: { name: 'DeepSeek Harness', tagline: 'DeepSeek 官方编码 Agent', color: '#4f46e5' },
+  codex: { name: 'Codex', tagline: 'OpenAI Codex 编码 Agent', color: '#10b981' },
+  zcode: { name: 'ZCode', tagline: '智谱 ZCode 编码 Agent', color: '#f59e0b' }
+}
+
+const agents = ref<AgentInfo[]>([])
+const loading = ref(false)
+const launching = ref(false)
+
+const agentId = computed(() => String(route.path.split('/').filter(Boolean).pop() ?? 'dsh'))
+const agent = computed(() => agents.value.find((item) => item.id === agentId.value) ?? null)
+const meta = computed(() => AGENT_META[agentId.value] ?? { name: agentId.value, tagline: '', color: '#4f46e5' })
+
+const primaryCli = computed(() => agent.value?.cli.find((item) => item.found) ?? agent.value?.cli[0] ?? null)
+const configDir = computed(() => agent.value?.dirs.config.find((item) => item.exists) ?? null)
+const installDir = computed(() => agent.value?.dirs.install.find((item) => item.exists) ?? null)
+
+async function refresh(): Promise<void> {
+  loading.value = true
+  try {
+    agents.value = await window.api.agent.list()
+  } catch (error) {
+    ElMessage.error(`检测失败：${(error as Error).message}`)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function openDir(target: string | undefined): Promise<void> {
+  if (!target) {
+    ElMessage.warning('没有可打开的目录')
+    return
+  }
+  const result = await window.api.agent.openDir(target)
+  if (!result.ok) ElMessage.warning(result.message || '打开失败')
+}
+
+async function launch(): Promise<void> {
+  launching.value = true
+  try {
+    const result = await window.api.agent.launch(agentId.value)
+    if (result.ok) ElMessage.success(result.message || '已启动')
+    else ElMessage.warning(result.message || '启动失败')
+  } finally {
+    launching.value = false
+  }
+}
+
+async function copyCommand(): Promise<void> {
+  const command = primaryCli.value?.found ? primaryCli.value.command : agent.value?.launchCommand || ''
+  if (!command) return
+  try {
+    await navigator.clipboard.writeText(command)
+    ElMessage.success(`已复制启动命令：${command}`)
+  } catch {
+    ElMessage.warning(`请手动复制：${command}`)
+  }
+}
+
+watch(agentId, () => void refresh())
+onMounted(() => void refresh())
+</script>
+
+<template>
+  <div class="app-page">
+    <header class="page-head">
+      <div>
+        <h1 class="page-title">Agent 管理</h1>
+        <p class="page-desc">
+          本机编码 Agent 的安装与运行状态：CLI 是否在 PATH、配置/安装目录、当前进程。可打开目录，或在新终端里启动 CLI。
+        </p>
+      </div>
+      <div class="page-actions">
+        <el-button :icon="CopyDocument" @click="copyCommand">复制启动命令</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="refresh">重新检测</el-button>
+        <el-button type="primary" :icon="VideoPlay" :loading="launching" :disabled="!primaryCli?.found" @click="launch">
+          启动 CLI
+        </el-button>
+      </div>
+    </header>
+
+    <div class="agent-switch">
+      <button
+        v-for="(value, id) in AGENT_META"
+        :key="id"
+        type="button"
+        class="agent-chip"
+        :class="{ 'is-active': agentId === id }"
+        :style="{ '--chip-color': value.color }"
+        @click="$router.push(`/agents/${id}`)"
+      >
+        <span class="agent-chip__dot" />
+        <span>{{ value.name }}</span>
+        <el-icon v-if="agents.find((item) => item.id === id)?.process.running" class="agent-chip__live">
+          <VideoPlay />
+        </el-icon>
+      </button>
+    </div>
+
+    <template v-if="agent">
+      <section class="agent-hero panel">
+        <div class="agent-hero__main">
+          <div class="agent-hero__icon" :style="{ background: meta.color }">{{ meta.name.slice(0, 1) }}</div>
+          <div class="agent-hero__text">
+            <h2>{{ agent.name }}</h2>
+            <p>{{ agent.description }}</p>
+          </div>
+        </div>
+        <div class="agent-hero__status">
+          <span class="status-pill" :class="agent.process.running ? 'is-on' : 'is-off'">
+            {{ agent.process.running ? '运行中' : '未运行' }}
+          </span>
+          <span class="status-pill" :class="primaryCli?.found ? 'is-on' : 'is-off'">
+            {{ primaryCli?.found ? 'CLI 已安装' : 'CLI 未在 PATH' }}
+          </span>
+        </div>
+      </section>
+
+      <div class="agent-grid">
+        <section class="panel agent-card">
+          <header class="panel__head">
+            <h3 class="panel__title">CLI</h3>
+            <span class="text-muted">在 PATH 中查找</span>
+          </header>
+          <div class="panel__body agent-body">
+            <div v-for="cli in agent.cli" :key="cli.command" class="agent-row">
+              <span class="agent-row__label mono">{{ cli.command }}</span>
+              <span class="agent-row__value">
+                <template v-if="cli.found">
+                  <span class="dot is-on" />
+                  <span class="mono">{{ cli.path }}</span>
+                </template>
+                <template v-else>
+                  <span class="dot is-off" />
+                  <span class="text-muted">不在 PATH</span>
+                </template>
+              </span>
+              <span v-if="cli.version" class="text-muted mono">{{ cli.version }}</span>
+            </div>
+            <p class="agent-hint">启动命令：<code class="mono">{{ agent.launchCommand }}</code></p>
+            <p v-if="!primaryCli?.found" class="agent-hint">
+              没有在 PATH 里找到 CLI。桌面版可以点「安装目录 → 打开」手动启动，或在系统终端里用自带命令。
+            </p>
+          </div>
+        </section>
+
+        <section class="panel agent-card">
+          <header class="panel__head">
+            <h3 class="panel__title">目录</h3>
+            <span class="text-muted">配置 / 安装位置</span>
+          </header>
+          <div class="panel__body agent-body">
+            <div class="dir-block">
+              <div class="dir-block__head">
+                <strong>配置目录</strong>
+                <el-button v-if="configDir" link type="primary" size="small" :icon="FolderOpened" @click="openDir(configDir.path)">
+                  打开
+                </el-button>
+              </div>
+              <div v-if="agent.dirs.config.length" class="dir-list">
+                <div v-for="dir in agent.dirs.config" :key="dir.path" class="dir-row">
+                  <span class="dot" :class="dir.exists ? 'is-on' : 'is-off'" />
+                  <span class="mono" :class="{ 'text-muted': !dir.exists }">{{ dir.path }}</span>
+                </div>
+              </div>
+              <p v-else class="text-muted agent-hint">未找到候选目录</p>
+            </div>
+            <div class="dir-block">
+              <div class="dir-block__head">
+                <strong>安装目录</strong>
+                <el-button v-if="installDir" link type="primary" size="small" :icon="FolderOpened" @click="openDir(installDir.path)">
+                  打开
+                </el-button>
+              </div>
+              <div v-if="agent.dirs.install.length" class="dir-list">
+                <div v-for="dir in agent.dirs.install.slice(0, 4)" :key="dir.path" class="dir-row">
+                  <span class="dot" :class="dir.exists ? 'is-on' : 'is-off'" />
+                  <span class="mono" :class="{ 'text-muted': !dir.exists }">{{ dir.path }}</span>
+                </div>
+              </div>
+              <p v-else class="text-muted agent-hint">未找到候选目录</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel agent-card">
+          <header class="panel__head">
+            <h3 class="panel__title">进程</h3>
+            <span class="text-muted">tasklist 检测</span>
+          </header>
+          <div class="panel__body agent-body">
+            <div class="agent-row">
+              <span class="agent-row__label">状态</span>
+              <span class="agent-row__value">
+                <span class="dot" :class="agent.process.running ? 'is-on' : 'is-off'" />
+                {{ agent.process.running ? '正在运行' : '没有检测到进程' }}
+              </span>
+            </div>
+            <div v-if="agent.process.names.length" class="agent-row">
+              <span class="agent-row__label">进程名</span>
+              <span class="agent-row__value mono">{{ agent.process.names.join(' · ') }}</span>
+            </div>
+            <div v-if="agent.process.pids.length" class="agent-row">
+              <span class="agent-row__label">PID</span>
+              <span class="agent-row__value mono">{{ agent.process.pids.slice(0, 8).join(', ') }}</span>
+            </div>
+            <p class="agent-hint">
+              进程检测按进程名匹配（{{ agent.process.running ? '运行中' : '未运行' }}）。刷新可更新状态；不会结束任何进程。
+            </p>
+          </div>
+        </section>
+      </div>
+    </template>
+
+    <section v-else class="panel">
+      <div class="panel__body">
+        <el-empty description="没有检测到该 Agent 的信息，点「重新检测」试试" />
+      </div>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.page-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.agent-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: all var(--dur-fast) linear;
+}
+
+.agent-chip:hover {
+  border-color: color-mix(in srgb, var(--chip-color) 45%, var(--border-color));
+}
+
+.agent-chip.is-active {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--chip-color) 16%, var(--bg-surface));
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chip-color) 55%, transparent);
+}
+
+.agent-chip__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--chip-color);
+}
+
+.agent-chip__live {
+  font-size: 11px;
+  color: var(--chip-color);
+}
+
+.agent-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  flex-wrap: wrap;
+}
+
+.agent-hero__main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.agent-hero__icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 600;
+  flex: none;
+}
+
+.agent-hero__text h2 {
+  margin: 0 0 2px;
+  font-size: 16px;
+}
+
+.agent-hero__text p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.agent-hero__status {
+  display: flex;
+  gap: 8px;
+}
+
+.status-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+}
+
+.status-pill.is-on {
+  border-color: color-mix(in srgb, #10b981 45%, var(--border-color));
+  background: color-mix(in srgb, #10b981 12%, transparent);
+  color: #0f766e;
+}
+
+.status-pill.is-off {
+  border-color: var(--border-color);
+  color: var(--text-tertiary);
+}
+
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.agent-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.agent-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.agent-row__label {
+  flex: none;
+  min-width: 56px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.agent-row__value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-tertiary);
+}
+
+.dot.is-on {
+  background: #10b981;
+}
+
+.dot.is-off {
+  background: color-mix(in srgb, var(--text-tertiary) 60%, transparent);
+}
+
+.dir-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.dir-block__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.dir-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dir-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  line-height: 1.7;
+}
+
+.agent-hint code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  font-size: 11px;
+}
+</style>

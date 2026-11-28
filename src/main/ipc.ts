@@ -60,6 +60,7 @@ import {
   removeMediaMany,
   syncMediaFromHistory
 } from './services/media'
+import { launchAgent, listAgents, openAgentDir } from './services/agents'
 import {
   start as spineWorkbenchStart,
   status as spineWorkbenchStatus,
@@ -361,6 +362,9 @@ export function registerIpc(): void {
   })
 
   /* -------------------------------- ComfyUI -------------------------------- */
+  ipcMain.handle(IPC.agent.list, () => listAgents())
+  ipcMain.handle(IPC.agent.openDir, (_event, target: string) => openAgentDir(target))
+  ipcMain.handle(IPC.agent.launch, (_event, id: string) => launchAgent(id))
   ipcMain.handle(IPC.spineWorkbench.status, () => spineWorkbenchStatus())
   ipcMain.handle(IPC.spineWorkbench.start, () => spineWorkbenchStart())
   ipcMain.handle(IPC.spineWorkbench.stop, () => spineWorkbenchStop())

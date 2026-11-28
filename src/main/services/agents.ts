@@ -1,0 +1,258 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { execFile, spawn } from 'node:child_process'
+import { shell } from 'electron'
+import { log } from '../logger'
+import type { AgentInfo, AgentLaunchResult } from '../../shared/types'
+
+/**
+ * Agent 管理：检测本机的几个编码 Agent（DeepSeek Harness / Codex / ZCode）
+ * - CLI 是否在 PATH 里、版本
+ * - 配置目录 / 安装目录是否存在
+ * - 进程是否在运行
+ * 并支持打开目录、在新终端里启动 CLI
+ */
+
+interface AgentDefinition {
+  id: string
+  name: string
+  description: string
+  /** CLI 命令名（按优先级） */
+  cliNames: string[]
+  /** 进程名匹配（小写包含） */
+  processPatterns: string[]
+  configCandidates: string[]
+  installCandidates: string[]
+  launchCommand: string
+  docs?: string
+}
+
+const HOME = os.homedir()
+const LOCALAPPDATA = process.env.LOCALAPPDATA ?? path.join(HOME, 'AppData', 'Local')
+const APPDATA = process.env.APPDATA ?? path.join(HOME, 'AppData', 'Roaming')
+
+const DEFINITIONS: AgentDefinition[] = [
+  {
+    id: 'dsh',
+    name: 'DeepSeek Harness',
+    description: 'DeepSeek 官方编码 Agent（桌面端 + dsh CLI），当前会话就运行在它里面。',
+    cliNames: ['dsh'],
+    processPatterns: ['deepseek harness', 'deepseek-harness', 'dsh.exe'],
+    configCandidates: [path.join(HOME, '.dsh'), process.env.DSH_PROFILE_DIR ?? ''],
+    installCandidates: [
+      'D:\\software\\deepseek-harness',
+      path.join(LOCALAPPDATA, 'Programs', 'DeepSeek Harness'),
+      path.join(APPDATA, 'DeepSeek Harness')
+    ],
+    launchCommand: 'dsh'
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    description: 'OpenAI Codex 编码 Agent（Microsoft Store 桌面版 + 内置 codex.exe）。',
+    cliNames: ['codex', 'codex.cmd'],
+    processPatterns: ['codex.exe', 'codex-windows-sandbox-service', 'codex-computer-use'],
+    configCandidates: [path.join(HOME, '.codex'), path.join(APPDATA, 'Codex'), path.join(APPDATA, 'OpenAI')],
+    installCandidates: [
+      path.join(LOCALAPPDATA, 'Programs', 'codex'),
+      path.join(LOCALAPPDATA, 'Programs', 'OpenAI Codex'),
+      'C:\\Program Files\\WindowsApps'
+    ],
+    launchCommand: 'codex'
+  },
+  {
+    id: 'zcode',
+    name: 'ZCode',
+    description: '智谱 ZCode 编码 Agent（本地 CLI / 编辑器）。',
+    cliNames: ['zcode', 'zcode.cmd'],
+    processPatterns: ['zcode.exe', 'zcode'],
+    configCandidates: [path.join(HOME, '.zcode'), path.join(APPDATA, 'zcode'), path.join(APPDATA, 'ZCode')],
+    installCandidates: [
+      path.join(LOCALAPPDATA, 'Programs', 'zcode'),
+      path.join(LOCALAPPDATA, 'Programs', 'ZCode'),
+      'D:\\software\\zcode',
+      'D:\\software\\ZCode'
+    ],
+    launchCommand: 'zcode'
+  }
+]
+
+function pathDirectories(): string[] {
+  return (process.env.PATH ?? '')
+    .split(path.delimiter)
+    .map((item) => item.trim().replace(/^"|"$/g, ''))
+    .filter(Boolean)
+}
+
+function findOnPath(names: string[]): { command: string; path: string } | null {
+  const dirs = pathDirectories()
+  const extensions = process.platform === 'win32' ? ['.cmd', '.exe', '.ps1', '.bat', ''] : ['']
+  for (const name of names) {
+    for (const dir of dirs) {
+      for (const extension of extensions) {
+        const candidate = path.join(dir, name + extension)
+        try {
+          if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+            return { command: name, path: candidate }
+          }
+        } catch {
+          continue
+        }
+      }
+    }
+  }
+  return null
+}
+
+function powershellPath(): string {
+  const systemRoot = process.env.SystemRoot ?? 'C:\\Windows'
+  const candidate = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  return fs.existsSync(candidate) ? candidate : 'powershell'
+}
+
+function probeVersion(cliPath: string): Promise<string> {
+  return new Promise((resolve) => {
+    const lower = cliPath.toLowerCase()
+    const isPowerShell = lower.endsWith('.ps1')
+    const isBatch = lower.endsWith('.cmd') || lower.endsWith('.bat')
+    let file = cliPath
+    let args = ['--version']
+    if (isPowerShell) {
+      file = powershellPath()
+      args = ['-NoProfile', '-Command', `& "${cliPath}" --version`]
+    } else if (isBatch) {
+      file = process.env.ComSpec ?? 'cmd.exe'
+      args = ['/c', cliPath, '--version']
+    }
+    execFile(
+      file,
+      args,
+      { windowsHide: true, timeout: 6000 },
+      (error, stdout, stderr) => {
+        const output = `${stdout ?? ''}${stderr ?? ''}`
+        const line = output
+          .split(/\r?\n/)
+          .map((item) => item.trim())
+          .filter(Boolean)
+          .find((item) => /\d+\.\d+/.test(item))
+        if (line) {
+          resolve(line.slice(0, 80))
+          return
+        }
+        if (error) log('warn', 'Agent 版本探测失败', `${cliPath}：${error.message}`)
+        resolve(error ? '' : output.trim().slice(0, 80))
+      }
+    )
+  })
+}
+
+function runningProcesses(): Promise<Array<{ pid: number; name: string }>> {
+  return new Promise((resolve) => {
+    if (process.platform !== 'win32') {
+      resolve([])
+      return
+    }
+    execFile('tasklist.exe', ['/FO', 'CSV', '/NH'], { windowsHide: true, timeout: 8000 }, (error, stdout) => {
+      if (error || !stdout) {
+        resolve([])
+        return
+      }
+      const rows: Array<{ pid: number; name: string }> = []
+      for (const line of stdout.split(/\r?\n/)) {
+        const parts = line.match(/"([^"]*)","([^"]*)","([^"]*)"/)
+        if (!parts) continue
+        const name = parts[1]
+        const pid = Number(parts[2])
+        if (name && Number.isFinite(pid)) rows.push({ pid, name })
+      }
+      resolve(rows)
+    })
+  })
+}
+
+function findFirstExisting(candidates: string[]): { path: string; exists: boolean }[] {
+  const results: Array<{ path: string; exists: boolean }> = []
+  const seen = new Set<string>()
+  for (const candidate of candidates) {
+    if (!candidate || seen.has(candidate)) continue
+    seen.add(candidate)
+    let exists = false
+    try {
+      exists = fs.existsSync(candidate)
+    } catch {
+      exists = false
+    }
+    results.push({ path: candidate, exists })
+  }
+  return results
+}
+
+export async function listAgents(): Promise<AgentInfo[]> {
+  const processes = await runningProcesses()
+  const list: AgentInfo[] = []
+  for (const definition of DEFINITIONS) {
+    const cli = findOnPath(definition.cliNames)
+    const version = cli ? await probeVersion(cli.path) : ''
+    const matched = processes.filter((item) =>
+      definition.processPatterns.some((pattern) => item.name.toLowerCase().includes(pattern))
+    )
+    list.push({
+      id: definition.id,
+      name: definition.name,
+      description: definition.description,
+      launchCommand: definition.launchCommand,
+      cli: definition.cliNames.map((command) => ({
+        command,
+        found: Boolean(cli && cli.command === command),
+        path: cli && cli.command === command ? cli.path : '',
+        version: cli && cli.command === command ? version : ''
+      })),
+      dirs: {
+        config: findFirstExisting(definition.configCandidates),
+        install: findFirstExisting(definition.installCandidates)
+      },
+      process: {
+        running: matched.length > 0,
+        pids: matched.map((item) => item.pid),
+        names: [...new Set(matched.map((item) => item.name))]
+      }
+    })
+  }
+  return list
+}
+
+export async function openAgentDir(target: string): Promise<{ ok: boolean; message?: string }> {
+  if (!target) return { ok: false, message: '路径为空' }
+  try {
+    if (!fs.existsSync(target)) return { ok: false, message: `路径不存在：${target}` }
+    const error = await shell.openPath(target)
+    return error ? { ok: false, message: error } : { ok: true }
+  } catch (error) {
+    return { ok: false, message: (error as Error).message }
+  }
+}
+
+export async function launchAgent(id: string): Promise<AgentLaunchResult> {
+  const definition = DEFINITIONS.find((item) => item.id === id)
+  if (!definition) return { ok: false, message: `未知 Agent：${id}` }
+  const cli = findOnPath(definition.cliNames)
+  if (!cli) {
+    return { ok: false, message: `没有在 PATH 里找到 ${definition.cliNames[0]}，可在系统终端里手动启动` }
+  }
+  const lowerCli = cli.path.toLowerCase()
+  const command = lowerCli.endsWith('.ps1')
+    ? `powershell -NoProfile -NoExit -Command & '${cli.path}'`
+    : `"${cli.path}"`
+  try {
+    spawn('cmd.exe', ['/c', 'start', '""', 'cmd.exe', '/k', command], {
+      windowsHide: false,
+      detached: true,
+      stdio: 'ignore'
+    }).unref()
+    log('info', '启动 Agent CLI', `${definition.name} → ${cli.path}`)
+    return { ok: true, message: `已在新终端启动：${cli.path}` }
+  } catch (error) {
+    return { ok: false, message: (error as Error).message }
+  }
+}

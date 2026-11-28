@@ -6,6 +6,7 @@ import {
   Box,
   Collection,
   Connection,
+  Cpu,
   DataBoard,
   Expand,
   FolderOpened,
@@ -43,6 +44,16 @@ const navItems: NavItem[] = [
     ]
   },
   {
+    path: '/agents',
+    title: 'Agent 管理',
+    icon: Cpu,
+    children: [
+      { path: '/agents/dsh', title: 'DeepSeek Harness' },
+      { path: '/agents/codex', title: 'Codex' },
+      { path: '/agents/zcode', title: 'ZCode' }
+    ]
+  },
+  {
     path: '/spine',
     title: '骨骼动画',
     icon: Film,
@@ -70,7 +81,7 @@ const router = useRouter()
 
 const collapsed = computed(() => appStore.sidebarCollapsed)
 const activePath = computed(() => route.path)
-const expanded = ref<string[]>(['/models', '/workflow', '/spine'])
+const expanded = ref<string[]>(['/models', '/workflow', '/spine', '/agents'])
 
 function isActive(path: string): boolean {
   return activePath.value === path || activePath.value.startsWith(`${path}/`)

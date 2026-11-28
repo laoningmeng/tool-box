@@ -62,6 +62,11 @@ export const IPC = {
     runtime: 'python:runtime',
     restart: 'python:restart'
   },
+  agent: {
+    list: 'agent:list',
+    openDir: 'agent:open-dir',
+    launch: 'agent:launch'
+  },
   spineWorkbench: {
     status: 'spine-workbench:status',
     start: 'spine-workbench:start',

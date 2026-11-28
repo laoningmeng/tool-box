@@ -62,6 +62,28 @@ const router = createRouter({
           meta: { title: 'Spine 预览器', group: '骨骼动画' }
         },
         {
+          path: 'agents',
+          redirect: '/agents/dsh'
+        },
+        {
+          path: 'agents/dsh',
+          name: 'agent-dsh',
+          component: () => import('@renderer/views/agents/index.vue'),
+          meta: { title: 'DeepSeek Harness', group: 'Agent 管理' }
+        },
+        {
+          path: 'agents/codex',
+          name: 'agent-codex',
+          component: () => import('@renderer/views/agents/index.vue'),
+          meta: { title: 'Codex', group: 'Agent 管理' }
+        },
+        {
+          path: 'agents/zcode',
+          name: 'agent-zcode',
+          component: () => import('@renderer/views/agents/index.vue'),
+          meta: { title: 'ZCode', group: 'Agent 管理' }
+        },
+        {
           path: 'spine/workbench',
           name: 'spine-workbench',
           component: () => import('@renderer/views/spine/workbench.vue'),

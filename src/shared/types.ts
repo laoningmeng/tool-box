@@ -273,6 +273,49 @@ export interface MediaBatch {
   layers: Array<{ filename: string; subfolder: string; storage?: string; label?: string }>
 }
 
+/** Agent 管理：本机编码 Agent 的检测结果 */
+export interface AgentCliInfo {
+  command: string
+  found: boolean
+  path: string
+  version: string
+}
+
+export interface AgentDirEntry {
+  path: string
+  exists: boolean
+}
+
+export interface AgentProcessInfo {
+  running: boolean
+  pids: number[]
+  names: string[]
+}
+
+export interface AgentInfo {
+  id: string
+  name: string
+  description: string
+  launchCommand: string
+  cli: AgentCliInfo[]
+  dirs: {
+    config: AgentDirEntry[]
+    install: AgentDirEntry[]
+  }
+  process: AgentProcessInfo
+}
+
+export interface AgentLaunchResult {
+  ok: boolean
+  message?: string
+}
+
+export interface AgentApi {
+  list(): Promise<AgentInfo[]>
+  openDir(target: string): Promise<{ ok: boolean; message?: string }>
+  launch(id: string): Promise<AgentLaunchResult>
+}
+
 /** Spine 美术工作台（sidecar 服务）状态 */
 export interface SpineWorkbenchStatus {
   running: boolean
@@ -693,4 +736,5 @@ export interface BridgeApi {
   comfy: ComfyApi
   media: MediaApi
   spineWorkbench: SpineWorkbenchApi
+  agent: AgentApi
 }
