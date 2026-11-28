@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, FolderOpened, Refresh, VideoPlay } from '@element-plus/icons-vue'
-import type { AgentInfo } from '@shared/types'
+import type { AgentInfo, AgentTask } from '@shared/types'
 
 /** Agent 管理：检测本机的 DeepSeek Harness / Codex / ZCode，查看路径与进程，可打开目录、启动 CLI */
 const route = useRoute()
@@ -18,6 +18,9 @@ const AGENT_META: Record<string, { name: string; tagline: string; color: string 
 const agents = ref<AgentInfo[]>([])
 const loading = ref(false)
 const launching = ref(false)
+const tasks = ref<AgentTask[]>([])
+const tasksLoading = ref(false)
+let taskTimer: number | null = null
 
 const agentId = computed(() => String(route.path.split('/').filter(Boolean).pop() ?? 'dsh'))
 const agent = computed(() => agents.value.find((item) => item.id === agentId.value) ?? null)
@@ -27,7 +30,52 @@ const primaryCli = computed(() => agent.value?.cli.find((item) => item.found) ??
 const configDir = computed(() => agent.value?.dirs.config.find((item) => item.exists) ?? null)
 const installDir = computed(() => agent.value?.dirs.install.find((item) => item.exists) ?? null)
 
+const agentTasks = computed(() =>
+  tasks.value
+    .filter((item) => item.agentId === agentId.value)
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+)
+
+const STATUS_LABEL: Record<string, string> = {
+  pending: '待处理',
+  running: '运行中',
+  done: '已完成',
+  failed: '失败'
+}
+
+function formatTime(iso: string): string {
+  if (!iso) return '-'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString('zh-CN', { hour12: false })
+}
+
+async function loadTasks(): Promise<void> {
+  tasksLoading.value = true
+  try {
+    tasks.value = await window.api.gameDev.listTasks()
+  } catch (error) {
+    ElMessage.error(`读取任务失败：${(error as Error).message}`)
+  } finally {
+    tasksLoading.value = false
+  }
+}
+
+async function setTaskStatus(task: AgentTask, status: AgentTask['status']): Promise<void> {
+  await window.api.gameDev.updateTaskStatus(task.id, status, status === 'done' ? '人工标记完成' : '人工重置')
+  await loadTasks()
+}
+
+async function removeTask(task: AgentTask): Promise<void> {
+  await window.api.gameDev.removeTask(task.id)
+  await loadTasks()
+}
+
 async function refresh(): Promise<void> {
+  await Promise.all([loadTasks(), refreshAgents()])
+}
+
+async function refreshAgents(): Promise<void> {
   loading.value = true
   try {
     agents.value = await window.api.agent.list()
@@ -70,7 +118,16 @@ async function copyCommand(): Promise<void> {
 }
 
 watch(agentId, () => void refresh())
-onMounted(() => void refresh())
+onMounted(() => {
+  void refresh()
+  taskTimer = window.setInterval(() => void loadTasks(), 10000)
+})
+onBeforeUnmount(() => {
+  if (taskTimer !== null) {
+    window.clearInterval(taskTimer)
+    taskTimer = null
+  }
+})
 </script>
 
 <template>
@@ -222,6 +279,51 @@ onMounted(() => void refresh())
           </div>
         </section>
       </div>
+
+      <section class="panel agent-tasks">
+        <header class="panel__head">
+          <h3 class="panel__title">任务（{{ agentTasks.length }}）</h3>
+          <div class="agent-tasks__actions">
+            <span class="text-muted">来自游戏开发流程的 Agent 节点</span>
+            <el-button size="small" :icon="Refresh" :loading="tasksLoading" @click="loadTasks">刷新</el-button>
+          </div>
+        </header>
+        <div class="panel__body">
+          <div v-if="agentTasks.length" class="agent-task-list">
+            <article
+              v-for="task in agentTasks"
+              :key="task.id"
+              class="agent-task"
+              :class="`is-${task.status}`"
+            >
+              <div class="agent-task__head">
+                <span class="agent-task__status">{{ STATUS_LABEL[task.status] || task.status }}</span>
+                <span class="agent-task__flow">{{ task.flowName }} · {{ task.nodeTitle }}</span>
+                <span class="text-muted mono">{{ formatTime(task.createdAt) }}</span>
+              </div>
+              <p class="agent-task__text">{{ task.task }}</p>
+              <pre v-if="task.message" class="agent-task__msg">{{ task.message }}</pre>
+              <div class="agent-task__actions">
+                <el-button v-if="task.status !== 'done'" size="small" type="success" link @click="setTaskStatus(task, 'done')">
+                  标记完成
+                </el-button>
+                <el-button v-if="task.status !== 'pending'" size="small" link @click="setTaskStatus(task, 'pending')">
+                  重新排队
+                </el-button>
+                <el-button v-if="task.status !== 'running'" size="small" link @click="setTaskStatus(task, 'running')">
+                  标记运行中
+                </el-button>
+                <el-button size="small" type="danger" link @click="removeTask(task)">删除</el-button>
+              </div>
+            </article>
+          </div>
+          <el-empty
+            v-else
+            description="这个 Agent 还没有接收任务：在流程图的 Agent 节点里选中它并运行流程，任务会实时出现在这里"
+            :image-size="72"
+          />
+        </div>
+      </section>
     </template>
 
     <section v-else class="panel">
@@ -342,6 +444,119 @@ onMounted(() => void refresh())
 .status-pill.is-off {
   border-color: var(--border-color);
   color: var(--text-tertiary);
+}
+
+.agent-tasks {
+  margin-top: 4px;
+}
+
+.agent-tasks__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.agent-tasks .text-muted {
+  font-size: 11px;
+}
+
+.agent-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-task {
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-left: 3px solid #f59e0b;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.agent-task.is-running {
+  border-left-color: #0ea5e9;
+}
+
+.agent-task.is-done {
+  border-left-color: #10b981;
+}
+
+.agent-task.is-failed {
+  border-left-color: #ef4444;
+}
+
+.agent-task__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11.5px;
+}
+
+.agent-task__status {
+  flex: none;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  line-height: 18px;
+}
+
+.agent-task.is-running .agent-task__status {
+  background: color-mix(in srgb, #0ea5e9 18%, transparent);
+  color: #0369a1;
+}
+
+.agent-task.is-done .agent-task__status {
+  background: color-mix(in srgb, #10b981 18%, transparent);
+  color: #047857;
+}
+
+.agent-task.is-failed .agent-task__status {
+  background: color-mix(in srgb, #ef4444 18%, transparent);
+  color: #b91c1c;
+}
+
+.agent-task__flow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.agent-task__head .mono {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+
+.agent-task__text {
+  margin: 6px 0 4px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
+.agent-task__msg {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  max-height: 140px;
+  overflow-y: auto;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.agent-task__actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
 }
 
 .agent-grid {
