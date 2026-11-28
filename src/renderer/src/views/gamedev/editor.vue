@@ -266,6 +266,14 @@ const ffmpegStatus = ref<GameFfmpegStatus | null>(null)
 const framesResults = ref<Record<string, { count: number; dir: string; files: string[] }>>({})
 const framesPreviews = ref<Record<string, string[]>>({})
 const framesLoading = ref(false)
+const framePreviewVisible = ref(false)
+const framePreviewNodeId = ref('')
+const framePreviewImages = ref<Array<{ name: string; dataUrl: string }>>([])
+const framePreviewIndex = ref(0)
+const framePlaying = ref(false)
+const framePlayFps = ref(8)
+const framePreviewLoading = ref(false)
+let frameTimer: number | null = null
 
 const FRAME_STRATEGIES = [
   { value: 'interval', label: '固定间隔（每秒抽 1/N 秒）' },
@@ -345,6 +353,10 @@ function formatTime(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return date.toLocaleString('zh-CN', { hour12: false })
+}
+
+function onFramesPreviewClosed(): void {
+  stopFramePlay()
 }
 
 async function openHistory(): Promise<void> {
@@ -1167,6 +1179,71 @@ async function runFramesNode(node: GameFlowNode): Promise<void> {
   }
 }
 
+function stopFramePlay(): void {
+  framePlaying.value = false
+  if (frameTimer !== null) {
+    window.clearInterval(frameTimer)
+    frameTimer = null
+  }
+}
+
+function toggleFramePlay(): void {
+  if (framePlaying.value) {
+    stopFramePlay()
+    return
+  }
+  if (framePreviewImages.value.length <= 1) return
+  framePlaying.value = true
+  frameTimer = window.setInterval(() => {
+    const total = framePreviewImages.value.length
+    if (!total) return
+    framePreviewIndex.value = (framePreviewIndex.value + 1) % total
+  }, Math.max(40, Math.round(1000 / Math.max(1, framePlayFps.value))))
+}
+
+function stepFrame(delta: number): void {
+  const total = framePreviewImages.value.length
+  if (!total) return
+  stopFramePlay()
+  framePreviewIndex.value = (framePreviewIndex.value + delta + total) % total
+}
+
+async function openFramesPreview(node: GameFlowNode): Promise<void> {
+  const result = framesResults.value[node.id]
+  if (!result || !result.files.length) {
+    ElMessage.warning('还没有抽帧结果，先运行一次流程')
+    return
+  }
+  framePreviewNodeId.value = node.id
+  framePreviewIndex.value = 0
+  framePreviewImages.value = []
+  framePreviewVisible.value = true
+  framePreviewLoading.value = true
+  stopFramePlay()
+  try {
+    const files = result.files.slice(0, 120)
+    const images: Array<{ name: string; dataUrl: string }> = []
+    for (const filePath of files) {
+      const resolved = await window.api.gameDev.resolveImage({ kind: 'file', ref: filePath })
+      if (resolved.ok && resolved.dataUrl) {
+        images.push({ name: resolved.name || filePath.split(/[\\/]/).pop() || 'frame', dataUrl: resolved.dataUrl })
+      }
+      if (images.length >= 120) break
+    }
+    framePreviewImages.value = images
+    if (result.count > 120) {
+      ElMessage.info(`共 ${result.count} 帧，只预览前 120 帧`)
+    }
+  } finally {
+    framePreviewLoading.value = false
+  }
+}
+
+function closeFramesPreview(): void {
+  stopFramePlay()
+  framePreviewVisible.value = false
+}
+
 async function pickFramesVideo(node: GameFlowNode): Promise<void> {
   const result = await window.api.gameDev.pickVideo()
   if (!result.ok) {
@@ -1708,6 +1785,7 @@ onMounted(async () => {
   await Promise.all([loadFlow(), loadSideData()])
 })
 onBeforeUnmount(() => {
+  stopFramePlay()
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('keyup', onKeyup)
   window.removeEventListener('blur', onWindowBlur)
@@ -1873,6 +1951,15 @@ onBeforeUnmount(() => {
                   :src="imagePreviews[node.id].dataUrl"
                   class="node__thumb"
                   alt=""
+                />
+                <img
+                  v-if="node.type === 'frames' && framesPreviews[node.id]?.length"
+                  :src="framesPreviews[node.id][0]"
+                  class="node__thumb"
+                  alt=""
+                  title="点击预览所有抽帧"
+                  @pointerdown.stop
+                  @click.stop="openFramesPreview(node)"
                 />
                 <div
                   v-if="node.type === 'video' && videoPreviews[node.id]"
@@ -2214,7 +2301,17 @@ onBeforeUnmount(() => {
 
                   <div v-if="framesResults[selectedNode.id]" class="frames-result">
                     <div class="frames-result__head">
-                      <strong>已抽 {{ framesResults[selectedNode.id].count }} 帧</strong>
+                      <div class="frames-result__title">
+                        <strong>已抽 {{ framesResults[selectedNode.id].count }} 帧</strong>
+                        <el-button
+                          size="small"
+                          type="primary"
+                          plain
+                          @click="openFramesPreview(selectedNode)"
+                        >
+                          预览全部
+                        </el-button>
+                      </div>
                       <span class="text-muted mono">{{ framesResults[selectedNode.id].dir }}</span>
                     </div>
                     <div v-if="framesPreviews[selectedNode.id]?.length" class="frames-strip">
@@ -2223,6 +2320,7 @@ onBeforeUnmount(() => {
                         :key="index"
                         :src="src"
                         alt=""
+                        @click="openFramesPreview(selectedNode)"
                       />
                     </div>
                   </div>
@@ -2606,6 +2704,58 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </div>
+
+    <el-dialog
+      v-model="framePreviewVisible"
+      title="抽帧预览"
+      width="860px"
+      append-to-body
+      destroy-on-close
+      @closed="onFramesPreviewClosed"
+    >
+      <div v-loading="framePreviewLoading" class="frames-preview">
+        <template v-if="framePreviewImages.length">
+          <div class="frames-preview__stage" @click="toggleFramePlay">
+            <img :src="framePreviewImages[framePreviewIndex].dataUrl" alt="frame" />
+            <span class="frames-preview__badge">
+              {{ framePreviewIndex + 1 }} / {{ framePreviewImages.length }}
+            </span>
+            <span v-if="!framePlaying" class="frames-preview__play">▶</span>
+          </div>
+          <div class="frames-preview__controls">
+            <el-button size="small" @click="stepFrame(-1)">上一帧</el-button>
+            <el-button size="small" type="primary" @click="toggleFramePlay">
+              {{ framePlaying ? '暂停' : '播放序列' }}
+            </el-button>
+            <el-button size="small" @click="stepFrame(1)">下一帧</el-button>
+            <span class="frames-preview__fps">
+              帧率
+              <el-input-number v-model="framePlayFps" :min="1" :max="60" size="small" style="width: 90px" />
+              fps
+            </span>
+            <span class="text-muted mono frames-preview__name">{{ framePreviewImages[framePreviewIndex].name }}</span>
+          </div>
+          <div class="frames-preview__strip">
+            <img
+              v-for="(frame, index) in framePreviewImages"
+              :key="frame.name"
+              :src="frame.dataUrl"
+              :class="{ 'is-active': index === framePreviewIndex }"
+              alt=""
+              @click="stepFrame(index - framePreviewIndex)"
+            />
+          </div>
+          <p class="text-muted frames-preview__hint">
+            点击大图或「播放序列」按帧率循环播放抽帧结果；点下方缩略图跳帧。共
+            {{ framesResults[framePreviewNodeId]?.count ?? framePreviewImages.length }} 帧。
+          </p>
+        </template>
+        <el-empty v-else description="还没有可预览的帧" :image-size="60" />
+      </div>
+      <template #footer>
+        <el-button @click="closeFramesPreview">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="videoDialogVisible" title="视频预览" width="720px" append-to-body>
       <div v-if="videoPreviews[videoDialogNodeId]" class="video-dialog">
@@ -3290,6 +3440,114 @@ onBeforeUnmount(() => {
 .comfy-input-row__info {
   flex: none;
   color: var(--text-tertiary);
+}
+
+.frames-result__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.frames-strip img {
+  cursor: pointer;
+}
+
+.frames-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 120px;
+}
+
+.frames-preview__stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  border-radius: var(--radius-md);
+  background:
+    repeating-conic-gradient(#1f2937 0% 25%, #0b1220 0% 50%) 50% / 16px 16px;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.frames-preview__stage img {
+  max-width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+}
+
+.frames-preview__badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+}
+
+.frames-preview__play {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 20px;
+  pointer-events: none;
+}
+
+.frames-preview__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.frames-preview__fps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.frames-preview__name {
+  margin-left: auto;
+  font-size: 10.5px;
+}
+
+.frames-preview__strip {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.frames-preview__strip img {
+  width: 64px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  flex: none;
+  background: #0b1220;
+}
+
+.frames-preview__strip img.is-active {
+  border-color: var(--accent);
+}
+
+.frames-preview__hint {
+  margin: 0;
+  font-size: 11px;
 }
 
 .frames-source {
