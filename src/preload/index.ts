@@ -37,6 +37,9 @@ import type {
   GameVideoSaveInput,
   GameVideoSaveToInput,
   GameVideoSaveToResult,
+  GameFfmpegStatus,
+  GameFramesInput,
+  GameFramesResult,
   GameVideoSaveResult,
   GameHttpRequestInput,
   LlmChatInput,
@@ -244,7 +247,10 @@ const api: BridgeApi = {
     saveVideo: (input: GameVideoSaveInput): Promise<GameVideoSaveResult> =>
       ipcRenderer.invoke(IPC.gameDev.saveVideo, input),
     saveVideoTo: (input: GameVideoSaveToInput): Promise<GameVideoSaveToResult> =>
-      ipcRenderer.invoke(IPC.gameDev.saveVideoTo, input)
+      ipcRenderer.invoke(IPC.gameDev.saveVideoTo, input),
+    ffmpegStatus: (): Promise<GameFfmpegStatus> => ipcRenderer.invoke(IPC.gameDev.ffmpegStatus),
+    extractFrames: (input: GameFramesInput): Promise<GameFramesResult> =>
+      ipcRenderer.invoke(IPC.gameDev.extractFrames, input)
   },
   agent: {
     list: (): Promise<AgentInfo[]> => ipcRenderer.invoke(IPC.agent.list),

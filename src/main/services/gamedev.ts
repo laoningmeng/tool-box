@@ -65,7 +65,27 @@ function normalizeFlow(flow: GameFlow): GameFlow {
         videoRef: String(node.config?.videoRef ?? '').slice(0, 1000),
         videoName: String(node.config?.videoName ?? '').slice(0, 200),
         videoSaveDir: String(node.config?.videoSaveDir ?? '').slice(0, 1000),
-        videoSaveName: String(node.config?.videoSaveName ?? '').slice(0, 200)
+        videoSaveName: String(node.config?.videoSaveName ?? '').slice(0, 200),
+        frameStrategy: (['interval', 'fps', 'keyframe', 'count', 'scene'].includes(
+          String(node.config?.frameStrategy)
+        )
+          ? node.config?.frameStrategy
+          : 'interval') as 'interval' | 'fps' | 'keyframe' | 'count' | 'scene',
+        frameIntervalSec: Math.max(0.05, Math.min(600, Number(node.config?.frameIntervalSec) || 1)),
+        frameFps: Math.max(0.01, Math.min(60, Number(node.config?.frameFps) || 1)),
+        frameCount: Math.max(1, Math.min(2000, Math.round(Number(node.config?.frameCount) || 12))),
+        frameSceneThreshold: Math.max(
+          0.05,
+          Math.min(0.9, Number(node.config?.frameSceneThreshold) || 0.3)
+        ),
+        frameOutputDir: String(node.config?.frameOutputDir ?? '').slice(0, 1000),
+        framePrefix: String(node.config?.framePrefix ?? 'frame').slice(0, 60),
+        frameFormat: (node.config?.frameFormat === 'jpg' ? 'jpg' : 'png') as 'png' | 'jpg',
+        frameMaxFrames: Math.max(
+          1,
+          Math.min(2000, Math.round(Number(node.config?.frameMaxFrames) || 60))
+        ),
+        frameFilePath: String(node.config?.frameFilePath ?? '').slice(0, 1000)
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

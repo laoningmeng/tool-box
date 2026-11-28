@@ -69,6 +69,7 @@ import { getLlmConfigView, llmChat, saveLlmConfig } from './services/llm'
 import { pickImage, resolveImage, saveImage } from './services/gamedev-images'
 import { copyFiles, pickFiles } from './services/gamedev-files'
 import { pickVideo, resolveVideo, saveVideo, saveVideoTo } from './services/gamedev-videos'
+import { extractFrames, getFfmpegStatus } from './services/gamedev-frames'
 import {
   dispatchAgentTask,
   listAgentTasks,
@@ -115,6 +116,7 @@ import type {
   GameVideoResolveInput,
   GameVideoSaveInput,
   GameVideoSaveToInput,
+  GameFramesInput,
   GameImageResolveInput,
   GameImageSaveInput,
   LlmChatInput,
@@ -441,6 +443,8 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.gameDev.saveVideoTo, (_event, input: GameVideoSaveToInput) =>
     saveVideoTo(input)
   )
+  ipcMain.handle(IPC.gameDev.ffmpegStatus, () => getFfmpegStatus())
+  ipcMain.handle(IPC.gameDev.extractFrames, (_event, input: GameFramesInput) => extractFrames(input))
   ipcMain.handle(IPC.agent.list, () => listAgents())
   ipcMain.handle(IPC.agent.openDir, (_event, target: string) => openAgentDir(target))
   ipcMain.handle(IPC.agent.launch, (_event, id: string) => launchAgent(id))

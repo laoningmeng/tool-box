@@ -288,6 +288,7 @@ export type GameFlowNodeType =
   | 'image'
   | 'upload'
   | 'video'
+  | 'frames'
   | 'delay'
   | 'end'
 
@@ -343,6 +344,18 @@ export interface GameFlowNodeConfig {
   /** video：保存目录 / 保存文件名（运行时自动保存到这里） */
   videoSaveDir?: string
   videoSaveName?: string
+  /** frames：抽帧策略 / 参数 / 输出配置 */
+  frameStrategy?: 'interval' | 'fps' | 'keyframe' | 'count' | 'scene'
+  frameIntervalSec?: number
+  frameFps?: number
+  frameCount?: number
+  frameSceneThreshold?: number
+  frameOutputDir?: string
+  framePrefix?: string
+  frameFormat?: 'png' | 'jpg'
+  frameMaxFrames?: number
+  /** frames：本地视频来源（没有上游视频节点时用） */
+  frameFilePath?: string
 }
 
 export interface GameFlowNode {
@@ -468,6 +481,38 @@ export interface GameVideoSaveInput {
   suggestedName?: string
 }
 
+export interface GameFfmpegStatus {
+  available: boolean
+  ffmpeg?: string
+  ffprobe?: string
+  version?: string
+  error?: string
+}
+
+export interface GameFramesInput {
+  kind: 'file' | 'media' | 'url'
+  ref: string
+  strategy: 'interval' | 'fps' | 'keyframe' | 'count' | 'scene'
+  intervalSec?: number
+  fps?: number
+  count?: number
+  sceneThreshold?: number
+  outputDir: string
+  prefix?: string
+  format?: 'png' | 'jpg'
+  maxFrames?: number
+}
+
+export interface GameFramesResult {
+  ok: boolean
+  count: number
+  files: string[]
+  dir?: string
+  duration?: number
+  command?: string
+  error?: string
+}
+
 export interface GameVideoSaveToInput {
   dataUrl: string
   targetDir: string
@@ -554,6 +599,8 @@ export interface GameDevApi {
   resolveVideo(input: GameVideoResolveInput): Promise<GameVideoResolveResult>
   saveVideo(input: GameVideoSaveInput): Promise<GameVideoSaveResult>
   saveVideoTo(input: GameVideoSaveToInput): Promise<GameVideoSaveToResult>
+  ffmpegStatus(): Promise<GameFfmpegStatus>
+  extractFrames(input: GameFramesInput): Promise<GameFramesResult>
 }
 
 /** Agent 管理：本机编码 Agent 的检测结果 */

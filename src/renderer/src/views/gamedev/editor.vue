@@ -19,6 +19,7 @@ import type {
   AgentInfo,
   AgentTask,
   ComfyWorkflow,
+  GameFfmpegStatus,
   LlmConfigView,
   MediaItem,
   GameFlow,
@@ -174,6 +175,26 @@ const NODE_DEFS: NodeDef[] = [
     defaults: { videoKind: 'media', videoRef: '', videoName: '' }
   },
   {
+    type: 'frames',
+    label: '抽帧',
+    color: '#0891b2',
+    desc: 'ffmpeg 从视频抽帧（间隔 / 帧率 / 关键帧 / 均匀 / 场景）',
+    group: '工具',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: {
+      frameStrategy: 'interval',
+      frameIntervalSec: 1,
+      frameFps: 2,
+      frameCount: 12,
+      frameSceneThreshold: 0.3,
+      frameOutputDir: '',
+      framePrefix: 'frame',
+      frameFormat: 'png',
+      frameMaxFrames: 60,
+      frameFilePath: ''
+    }
+  },
+  {
     type: 'delay',
     label: '延时等待',
     color: '#64748b',
@@ -241,6 +262,22 @@ const imagePreviews = ref<Record<string, { dataUrl: string; name: string }>>({})
 const videoPreviews = ref<Record<string, { dataUrl: string; name: string }>>({})
 const videoLoading = ref(false)
 const videoDialogVisible = ref(false)
+const ffmpegStatus = ref<GameFfmpegStatus | null>(null)
+const framesResults = ref<Record<string, { count: number; dir: string; files: string[] }>>({})
+const framesPreviews = ref<Record<string, string[]>>({})
+const framesLoading = ref(false)
+
+const FRAME_STRATEGIES = [
+  { value: 'interval', label: '固定间隔（每秒抽 1/N 秒）' },
+  { value: 'fps', label: '固定帧率（每秒 N 帧）' },
+  { value: 'keyframe', label: '关键帧（I 帧）' },
+  { value: 'count', label: '均匀抽 N 帧' },
+  { value: 'scene', label: '场景切换检测' }
+] as const
+
+function frameStrategyLabel(strategy?: string): string {
+  return FRAME_STRATEGIES.find((item) => item.value === strategy)?.label ?? '固定间隔'
+}
 const videoDialogNodeId = ref('')
 const imageLoading = ref(false)
 const llmConfig = ref<LlmConfigView | null>(null)
@@ -736,6 +773,15 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
         title: `${(config.files ?? []).length} 个文件`,
         sub: config.targetDir || (config.files ?? []).map((f) => f.name).slice(0, 2).join('、') || '（还没选文件）'
       }
+    case 'frames': {
+      const result = framesResults.value[node.id]
+      return {
+        title: frameStrategyLabel(node.config.frameStrategy),
+        sub: result
+          ? `已抽 ${result.count} 帧 · ${result.dir}`
+          : node.config.frameOutputDir || '（还没设置输出目录）'
+      }
+    }
     case 'video':
       return {
         title: node.config.videoName || '未选择视频',
@@ -850,6 +896,9 @@ async function loadFlow(): Promise<void> {
 }
 
 async function loadSideData(): Promise<void> {
+  window.api.gameDev.ffmpegStatus().then((status) => {
+    ffmpegStatus.value = status
+  })
   const [taskList, agentList, workflowList, llmView, mediaList] = await Promise.all([
     window.api.gameDev.listTasks(),
     window.api.agent.list(),
@@ -1052,6 +1101,80 @@ function selectMediaVideo(node: GameFlowNode, mediaId: string): void {
   node.config.videoName = item?.filename ?? ''
   markDirty()
   void loadVideoPreview(node)
+}
+
+function frameSources(node: GameFlowNode): GameFlowNode[] {
+  return incomingNodes(node).filter((item) => item.type === 'video' && item.config.videoRef)
+}
+
+async function runFramesNode(node: GameFlowNode): Promise<void> {
+  const cfg = node.config
+  runLog.value.push(`  · 抽帧策略：${frameStrategyLabel(cfg.frameStrategy)}`)
+  let kind: 'file' | 'media' | 'url' = 'file'
+  let ref = ''
+  const upstream = frameSources(node)[0]
+  if (upstream) {
+    kind = upstream.config.videoKind ?? 'media'
+    ref = upstream.config.videoRef ?? ''
+    runLog.value.push(`  · 来源：上游视频节点「${upstream.title}」`)
+  } else if (cfg.frameFilePath) {
+    kind = 'file'
+    ref = cfg.frameFilePath
+    runLog.value.push(`  · 来源：本地视频 ${cfg.frameFilePath}`)
+  }
+  if (!ref) {
+    runLog.value.push('  ✗ 没有视频来源：连一个视频节点，或在检查器里选本地视频')
+    return
+  }
+  if (!cfg.frameOutputDir) {
+    runLog.value.push('  ✗ 还没有设置输出目录')
+    return
+  }
+  framesLoading.value = true
+  try {
+    runLog.value.push(`  → ffmpeg 抽帧到 ${cfg.frameOutputDir}`)
+    const result = await window.api.gameDev.extractFrames({
+      kind,
+      ref,
+      strategy: cfg.frameStrategy || 'interval',
+      intervalSec: cfg.frameIntervalSec ?? 1,
+      fps: cfg.frameFps ?? 2,
+      count: cfg.frameCount ?? 12,
+      sceneThreshold: cfg.frameSceneThreshold ?? 0.3,
+      outputDir: cfg.frameOutputDir,
+      prefix: cfg.framePrefix || 'frame',
+      format: cfg.frameFormat === 'jpg' ? 'jpg' : 'png',
+      maxFrames: cfg.frameMaxFrames ?? 60
+    })
+    if (!result.ok) {
+      runLog.value.push(`  ✗ ${result.error || '抽帧失败'}`)
+      return
+    }
+    framesResults.value = {
+      ...framesResults.value,
+      [node.id]: { count: result.count, dir: result.dir ?? '', files: result.files }
+    }
+    runLog.value.push(`  ✓ 抽出 ${result.count} 帧 → ${result.dir}`)
+    if (result.duration) runLog.value.push(`  · 视频时长：${result.duration.toFixed(1)}s`)
+    const previews: string[] = []
+    for (const framePath of result.files.slice(0, 4)) {
+      const preview = await window.api.gameDev.resolveImage({ kind: 'file', ref: framePath })
+      if (preview.ok && preview.dataUrl) previews.push(preview.dataUrl)
+    }
+    framesPreviews.value = { ...framesPreviews.value, [node.id]: previews }
+  } finally {
+    framesLoading.value = false
+  }
+}
+
+async function pickFramesVideo(node: GameFlowNode): Promise<void> {
+  const result = await window.api.gameDev.pickVideo()
+  if (!result.ok) {
+    if (result.error) ElMessage.error(result.error)
+    return
+  }
+  node.config.frameFilePath = result.path ?? ''
+  markDirty()
 }
 
 async function ensureVideoPreview(node: GameFlowNode): Promise<string> {
@@ -1329,6 +1452,9 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       break
     case 'upload':
       await runUploadNode(node)
+      break
+    case 'frames':
+      await runFramesNode(node)
       break
     case 'video': {
       runLog.value.push(
@@ -2004,6 +2130,105 @@ onBeforeUnmount(() => {
                       @input="markDirty"
                     />
                   </el-form-item>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'frames'">
+                  <el-form-item label="ffmpeg">
+                    <el-tag :type="ffmpegStatus?.available ? 'success' : 'danger'" size="small">
+                      {{ ffmpegStatus?.available ? `已就绪 ${ffmpegStatus.version ?? ''}` : '未检测到' }}
+                    </el-tag>
+                    <span v-if="!ffmpegStatus?.available" class="text-muted inspector-type-hint">
+                      安装 ffmpeg 并加入 PATH 后重开应用
+                    </span>
+                  </el-form-item>
+
+                  <el-form-item label="视频来源">
+                    <div class="frames-source">
+                      <span v-if="frameSources(selectedNode).length" class="text-muted">
+                        上游视频节点：{{ frameSources(selectedNode).map((item) => item.title).join('、') }}
+                      </span>
+                      <div v-else class="image-file-row">
+                        <el-button size="small" @click="pickFramesVideo(selectedNode)">选择本地视频…</el-button>
+                        <span class="mono image-file-name">{{ selectedNode.config.frameFilePath || '未选择' }}</span>
+                      </div>
+                    </div>
+                  </el-form-item>
+
+                  <el-form-item label="抽帧策略">
+                    <el-select
+                      :model-value="selectedNode.config.frameStrategy || 'interval'"
+                      @update:model-value="
+                        (value: string) => {
+                          selectedNode!.config.frameStrategy = value as 'interval' | 'fps' | 'keyframe' | 'count' | 'scene'
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-option
+                        v-for="strategy in FRAME_STRATEGIES"
+                        :key="strategy.value"
+                        :label="strategy.label"
+                        :value="strategy.value"
+                      />
+                    </el-select>
+                  </el-form-item>
+
+                  <el-form-item v-if="selectedNode.config.frameStrategy === 'interval' || !selectedNode.config.frameStrategy" label="间隔秒数">
+                    <el-input-number v-model="selectedNode.config.frameIntervalSec" :min="0.05" :max="600" :step="0.5" @change="markDirty" />
+                  </el-form-item>
+                  <el-form-item v-else-if="selectedNode.config.frameStrategy === 'fps'" label="每秒帧数">
+                    <el-input-number v-model="selectedNode.config.frameFps" :min="0.01" :max="60" :step="0.5" @change="markDirty" />
+                  </el-form-item>
+                  <el-form-item v-else-if="selectedNode.config.frameStrategy === 'count'" label="抽出帧数">
+                    <el-input-number v-model="selectedNode.config.frameCount" :min="1" :max="2000" :step="1" @change="markDirty" />
+                  </el-form-item>
+                  <el-form-item v-else-if="selectedNode.config.frameStrategy === 'scene'" label="场景变化阈值">
+                    <el-slider
+                      v-model="selectedNode.config.frameSceneThreshold"
+                      :min="0.05"
+                      :max="0.9"
+                      :step="0.05"
+                      @change="markDirty"
+                    />
+                  </el-form-item>
+
+                  <el-form-item label="输出目录">
+                    <el-input
+                      v-model="selectedNode.config.frameOutputDir"
+                      placeholder="例如：D:/project/assets/frames"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="文件名前缀 / 格式">
+                    <div class="size-row">
+                      <el-input v-model="selectedNode.config.framePrefix" placeholder="frame" @input="markDirty" />
+                      <el-select v-model="selectedNode.config.frameFormat" style="width: 90px" @change="markDirty">
+                        <el-option label="PNG" value="png" />
+                        <el-option label="JPG" value="jpg" />
+                      </el-select>
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="最大帧数">
+                    <el-input-number v-model="selectedNode.config.frameMaxFrames" :min="1" :max="2000" :step="10" @change="markDirty" />
+                  </el-form-item>
+
+                  <div v-if="framesResults[selectedNode.id]" class="frames-result">
+                    <div class="frames-result__head">
+                      <strong>已抽 {{ framesResults[selectedNode.id].count }} 帧</strong>
+                      <span class="text-muted mono">{{ framesResults[selectedNode.id].dir }}</span>
+                    </div>
+                    <div v-if="framesPreviews[selectedNode.id]?.length" class="frames-strip">
+                      <img
+                        v-for="(src, index) in framesPreviews[selectedNode.id]"
+                        :key="index"
+                        :src="src"
+                        alt=""
+                      />
+                    </div>
+                  </div>
+                  <p v-else class="agent-hint">
+                    运行到这个节点会用 ffmpeg 抽帧到输出目录（同名旧帧会先清掉）；支持间隔、帧率、关键帧、均匀 N 帧、场景切换五种策略。
+                  </p>
                 </template>
 
                 <template v-else-if="selectedNode.type === 'video'">
@@ -3065,6 +3290,53 @@ onBeforeUnmount(() => {
 .comfy-input-row__info {
   flex: none;
   color: var(--text-tertiary);
+}
+
+.frames-source {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.frames-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.frames-result__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+}
+
+.frames-result__head .mono {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  word-break: break-all;
+}
+
+.frames-strip {
+  display: flex;
+  gap: 4px;
+  overflow: hidden;
+}
+
+.frames-strip img {
+  width: calc(25% - 3px);
+  height: 54px;
+  object-fit: cover;
+  border-radius: 4px;
+  background:
+    repeating-conic-gradient(#1f2937 0% 25%, #0b1220 0% 50%) 50% / 12px 12px;
 }
 
 .history-list {
