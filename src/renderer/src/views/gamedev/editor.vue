@@ -6,7 +6,9 @@ import {
   ArrowLeft,
   Close,
   Delete,
+  Fold,
   FullScreen,
+  Expand,
   MagicStick,
   Plus,
   Promotion,
@@ -185,6 +187,12 @@ const tasks = ref<AgentTask[]>([])
 const agents = ref<AgentInfo[]>([])
 const runLog = ref<string[]>([])
 const immersive = ref(false)
+const leftCollapsed = ref(false)
+const rightCollapsed = ref(false)
+
+const editorColumns = computed(
+  () => `${leftCollapsed.value ? '38px' : '168px'} minmax(0, 1fr) ${rightCollapsed.value ? '38px' : '300px'}`
+)
 const workflows = ref<ComfyWorkflow[]>([])
 const mediaItems = ref<MediaItem[]>([])
 const imagePreviews = ref<Record<string, { dataUrl: string; name: string }>>({})
@@ -1100,13 +1108,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       <el-button size="small" :icon="FullScreen" @click="toggleImmersive">退出全屏（Esc）</el-button>
     </div>
 
-    <div class="editor-body">
-      <aside class="panel palette">
-        <header class="panel__head palette-head">
-          <h2 class="panel__title">节点组件</h2>
-          <span class="text-muted">点击 / 拖入画布</span>
+    <div class="editor-body" :style="{ gridTemplateColumns: editorColumns }">
+      <aside class="panel palette" :class="{ 'is-collapsed': leftCollapsed }">
+        <header v-if="!leftCollapsed" class="panel__head palette-head">
+          <div class="palette-head__text">
+            <h2 class="panel__title">节点组件</h2>
+            <span class="text-muted">点击 / 拖入画布</span>
+          </div>
+          <el-button link size="small" :icon="Fold" title="收起组件面板" @click="leftCollapsed = true" />
         </header>
-        <div class="panel__body palette-body">
+        <button v-else type="button" class="collapse-rail" title="展开组件面板" @click="leftCollapsed = false">
+          <el-icon><Expand /></el-icon>
+          <span class="collapse-rail__label">组件</span>
+        </button>
+        <div v-if="!leftCollapsed" class="panel__body palette-body">
           <template v-for="group in GROUPS" :key="group">
             <div class="palette-group">{{ group }}</div>
             <button
@@ -1236,8 +1251,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </div>
       </section>
 
-      <aside class="panel inspector">
-        <header class="panel__head">
+      <aside class="panel inspector" :class="{ 'is-collapsed': rightCollapsed }">
+        <header v-if="!rightCollapsed" class="panel__head inspector-head">
           <div class="inspector-tabs">
             <button
               type="button"
@@ -1254,8 +1269,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               任务 ({{ tasks.length }})
             </button>
           </div>
+          <el-button link size="small" :icon="Fold" title="收起配置面板" @click="rightCollapsed = true" />
         </header>
-        <div class="panel__body inspector-body">
+        <button v-else type="button" class="collapse-rail" title="展开配置面板" @click="rightCollapsed = false">
+          <el-icon><Expand /></el-icon>
+          <span class="collapse-rail__label">配置</span>
+        </button>
+        <div v-if="!rightCollapsed" class="panel__body inspector-body">
           <template v-if="sidebarTab === 'inspector'">
             <template v-if="selectedNode">
               <el-form label-position="top" size="small">
@@ -1740,13 +1760,60 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 }
 
 .palette-head {
-  flex-direction: column;
   align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.palette-head__text {
+  display: flex;
+  flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .palette-head .text-muted {
   font-size: 10px;
+}
+
+.inspector-head {
+  justify-content: space-between;
+  gap: 6px;
+}
+
+/* 折叠态：只剩一条竖排把手 */
+.palette.is-collapsed,
+.inspector.is-collapsed {
+  overflow: hidden;
+}
+
+.collapse-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 16px;
+  cursor: pointer;
+  transition: color var(--dur-fast) linear, background var(--dur-fast) linear;
+}
+
+.collapse-rail:hover {
+  background: var(--accent-softer);
+  color: var(--accent);
+}
+
+.collapse-rail__label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
 }
 
 .palette-group {
