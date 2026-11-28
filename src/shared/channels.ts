@@ -68,17 +68,6 @@ export const IPC = {
     stop: 'spine-workbench:stop',
     open: 'spine-workbench:open'
   },
-  doll: {
-    list: 'doll:list',
-    create: 'doll:create',
-    remove: 'doll:remove',
-    parts: 'doll:parts',
-    createPart: 'doll:create-part',
-    removePart: 'doll:remove-part',
-    outfits: 'doll:outfits',
-    saveOutfit: 'doll:save-outfit',
-    removeOutfit: 'doll:remove-outfit'
-  },
   media: {
     list: 'media:list',
     sync: 'media:sync',

@@ -5,10 +5,7 @@ import type {
   AppSettings,
   ComfyWorkflow,
   ModelAsset,
-  DollCharacter,
-  DollOutfit,
   MediaBatch,
-  PaperDollPart,
   MediaItem,
   ModelConfigStored,
   ResourceItem
@@ -40,12 +37,6 @@ export interface Database {
   deletedBuiltinIds: string[]
   /** 媒体库：工作流生成结果的引用 */
   media: MediaItem[]
-  /** 纸娃娃角色 */
-  dollCharacters: DollCharacter[]
-  /** 纸娃娃部件库 */
-  dollParts: PaperDollPart[]
-  /** 纸娃娃换装方案 */
-  dollOutfits: DollOutfit[]
   /** 用户移除过的媒体（subfolder/filename）：同步历史时不再自动补回 */
   deletedMediaKeys: string[]
   /** 角色拆分批次（一次拆分的所有图层归一组） */
@@ -132,9 +123,6 @@ function seedDatabase(): Database {
     modelConfig: { ...defaultModelConfig },
     deletedBuiltinIds: [],
     media: [],
-    dollCharacters: [],
-    dollParts: [],
-    dollOutfits: [],
     deletedMediaKeys: [],
     mediaBatches: []
   }
@@ -201,9 +189,6 @@ function mergeDefaults(raw: Partial<Database>): Database {
     modelConfig: { ...base.modelConfig, ...(raw.modelConfig ?? {}) },
     deletedBuiltinIds: Array.isArray(raw.deletedBuiltinIds) ? raw.deletedBuiltinIds : [],
     media: Array.isArray(raw.media) ? (raw.media as MediaItem[]) : [],
-    dollCharacters: Array.isArray(raw.dollCharacters) ? (raw.dollCharacters as DollCharacter[]) : [],
-    dollParts: Array.isArray(raw.dollParts) ? (raw.dollParts as PaperDollPart[]) : [],
-    dollOutfits: Array.isArray(raw.dollOutfits) ? (raw.dollOutfits as DollOutfit[]) : [],
     deletedMediaKeys: Array.isArray(raw.deletedMediaKeys) ? raw.deletedMediaKeys : [],
     mediaBatches: Array.isArray(raw.mediaBatches) ? (raw.mediaBatches as MediaBatch[]) : []
   }

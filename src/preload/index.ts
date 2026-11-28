@@ -19,12 +19,6 @@ import type {
   PsdLayerImage,
   PsdLayerSheet,
   SpineWorkbenchStatus,
-  DollCharacter,
-  DollCharacterInput,
-  DollOutfit,
-  DollOutfitInput,
-  DollPartInput,
-  PaperDollPart,
   MediaBatch,
   MediaItem,
   MediaSyncResult,
@@ -185,20 +179,6 @@ const api: BridgeApi = {
     stop: (): Promise<SpineWorkbenchStatus> => ipcRenderer.invoke(IPC.spineWorkbench.stop),
     openInBrowser: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.spineWorkbench.open)
   },
-  doll: {
-    list: (): Promise<DollCharacter[]> => ipcRenderer.invoke(IPC.doll.list),
-    parts: (): Promise<PaperDollPart[]> => ipcRenderer.invoke(IPC.doll.parts),
-    createPart: (input: DollPartInput): Promise<PaperDollPart> =>
-      ipcRenderer.invoke(IPC.doll.createPart, input),
-    removePart: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.doll.removePart, id),
-    outfits: (): Promise<DollOutfit[]> => ipcRenderer.invoke(IPC.doll.outfits),
-    saveOutfit: (input: DollOutfitInput): Promise<DollOutfit> =>
-      ipcRenderer.invoke(IPC.doll.saveOutfit, input),
-    removeOutfit: (id: string): Promise<{ ok: boolean }> =>
-      ipcRenderer.invoke(IPC.doll.removeOutfit, id),
-    create: (input: DollCharacterInput): Promise<DollCharacter> => ipcRenderer.invoke(IPC.doll.create, input),
-    remove: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.doll.remove, id)
-  }
 }
 
 contextBridge.exposeInMainWorld('api', api)

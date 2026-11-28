@@ -61,17 +61,6 @@ import {
   syncMediaFromHistory
 } from './services/media'
 import {
-  createDollCharacter,
-  createDollPart,
-  listDollCharacters,
-  listDollOutfits,
-  listDollParts,
-  removeDollCharacter,
-  removeDollOutfit,
-  removeDollPart,
-  saveDollOutfit
-} from './services/doll'
-import {
   start as spineWorkbenchStart,
   status as spineWorkbenchStatus,
   stop as spineWorkbenchStop
@@ -381,21 +370,6 @@ export function registerIpc(): void {
     await shell.openExternal(current.url)
     return { ok: true }
   })
-  ipcMain.handle(IPC.doll.list, () => listDollCharacters())
-  ipcMain.handle(IPC.doll.create, (_event, input: Parameters<typeof createDollCharacter>[0]) =>
-    createDollCharacter(input)
-  )
-  ipcMain.handle(IPC.doll.remove, (_event, id: string) => removeDollCharacter(id))
-  ipcMain.handle(IPC.doll.parts, () => listDollParts())
-  ipcMain.handle(IPC.doll.createPart, (_event, input: Parameters<typeof createDollPart>[0]) =>
-    createDollPart(input)
-  )
-  ipcMain.handle(IPC.doll.removePart, (_event, id: string) => removeDollPart(id))
-  ipcMain.handle(IPC.doll.outfits, () => listDollOutfits())
-  ipcMain.handle(IPC.doll.saveOutfit, (_event, input: Parameters<typeof saveDollOutfit>[0]) =>
-    saveDollOutfit(input)
-  )
-  ipcMain.handle(IPC.doll.removeOutfit, (_event, id: string) => removeDollOutfit(id))
   ipcMain.handle(IPC.media.list, () => listMedia())
   ipcMain.handle(IPC.media.sync, () => syncMediaFromHistory())
   ipcMain.handle(IPC.media.remove, (_event, id: string) => removeMedia(id))

@@ -350,88 +350,6 @@ export interface MediaItem {
   createdAt: string
 }
 
-/** 纸娃娃角色：名字 + 从媒体库挑选的素材 */
-export interface DollCharacterImage {
-  mediaId: string
-  filename: string
-  subfolder: string
-}
-
-export interface DollCharacter {
-  id: string
-  name: string
-  images: DollCharacterImage[]
-  createdAt: string
-  updatedAt: string
-}
-
-/** 部件来源：媒体库图片 / 角色拆分的 PSD 图层 */
-export type DollPartSource =
-  | { kind: 'media'; filename: string; subfolder: string; storage?: string }
-  | {
-      kind: 'psd'
-      batchId: string
-      filename: string
-      subfolder: string
-      layerIndex: number
-      layerName: string
-    }
-
-export interface PaperDollPart {
-  id: string
-  name: string
-  /** 槽位：hair/head/body/top/bottom/shoes/accessory */
-  slot: string
-  /** 叠加顺序，越大越靠上 */
-  layer: number
-  source: DollPartSource
-  /** 缩略图快照（dataURL），列表直接显示 */
-  thumb?: string
-  createdAt: string
-}
-
-/** 换装方案：角色 + 每个槽位选中的部件 */
-export interface DollOutfit {
-  id: string
-  name: string
-  characterId: string
-  parts: Record<string, string>
-  createdAt: string
-}
-
-export interface DollOutfitInput {
-  name: string
-  characterId: string
-  parts: Record<string, string>
-}
-
-export interface DollPartInput {
-  name: string
-  slot: string
-  layer: number
-  source: DollPartSource
-  thumb?: string
-}
-
-export interface DollCharacterInput {
-  name: string
-  images: DollCharacterImage[]
-}
-
-export interface DollApi {
-  list(): Promise<DollCharacter[]>
-  create(input: DollCharacterInput): Promise<DollCharacter>
-  remove(id: string): Promise<{ ok: boolean }>
-  /** 部件库 */
-  parts(): Promise<PaperDollPart[]>
-  createPart(input: DollPartInput): Promise<PaperDollPart>
-  removePart(id: string): Promise<{ ok: boolean }>
-  /** 换装方案 */
-  outfits(): Promise<DollOutfit[]>
-  saveOutfit(input: DollOutfitInput): Promise<DollOutfit>
-  removeOutfit(id: string): Promise<{ ok: boolean }>
-}
-
 export interface MediaSyncResult {
   added: number
   total: number
@@ -774,6 +692,5 @@ export interface BridgeApi {
   python: PythonApi
   comfy: ComfyApi
   media: MediaApi
-  doll: DollApi
   spineWorkbench: SpineWorkbenchApi
 }
