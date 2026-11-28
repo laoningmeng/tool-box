@@ -62,6 +62,7 @@ import {
 } from './services/media'
 import { launchAgent, listAgents, openAgentDir } from './services/agents'
 import { runHttpRequest } from './services/gamedev-http'
+import { runRemoteComfy } from './services/gamedev-comfy'
 import {
   dispatchAgentTask,
   listAgentTasks,
@@ -100,6 +101,7 @@ import {
 import type {
   AgentTaskInput,
   AgentTaskStatus,
+  GameComfyRunInput,
   GameHttpRequestInput,
   ComfyRunRequest,
   GameFlow,
@@ -392,6 +394,7 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.gameDev.httpRequest, (_event, input: GameHttpRequestInput) =>
     runHttpRequest(input)
   )
+  ipcMain.handle(IPC.gameDev.comfyRun, (_event, input: GameComfyRunInput) => runRemoteComfy(input))
   ipcMain.handle(IPC.agent.list, () => listAgents())
   ipcMain.handle(IPC.agent.openDir, (_event, target: string) => openAgentDir(target))
   ipcMain.handle(IPC.agent.launch, (_event, id: string) => launchAgent(id))

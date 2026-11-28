@@ -283,6 +283,7 @@ export type GameFlowNodeType =
   | 'loop'
   | 'http'
   | 'mcp'
+  | 'comfy'
   | 'delay'
   | 'end'
 
@@ -311,6 +312,13 @@ export interface GameFlowNodeConfig {
   args?: string
   /** delay：等待毫秒数 */
   delayMs?: number
+  /** comfy：本地 / 远程模式 */
+  mode?: 'local' | 'remote'
+  /** comfy：远程 ComfyUI 地址（mode=remote 时使用） */
+  baseUrl?: string
+  /** comfy：工作流模块里的流程 id / 名称 */
+  workflowId?: string
+  workflowName?: string
 }
 
 export interface GameFlowNode {
@@ -379,6 +387,19 @@ export interface GameHttpResponse {
   error?: string
 }
 
+export interface GameComfyRunInput {
+  baseUrl: string
+  workflowId: string
+  prompt?: string
+  negative?: string
+}
+
+export interface GameComfyRunResult {
+  ok: boolean
+  message: string
+  outputs: string[]
+}
+
 export interface GameDevApi {
   listFlows(): Promise<GameFlow[]>
   saveFlow(flow: GameFlow): Promise<GameFlow>
@@ -388,6 +409,7 @@ export interface GameDevApi {
   updateTaskStatus(id: string, status: AgentTaskStatus): Promise<{ ok: boolean }>
   removeTask(id: string): Promise<{ ok: boolean }>
   httpRequest(input: GameHttpRequestInput): Promise<GameHttpResponse>
+  comfyRun(input: GameComfyRunInput): Promise<GameComfyRunResult>
 }
 
 /** Agent 管理：本机编码 Agent 的检测结果 */

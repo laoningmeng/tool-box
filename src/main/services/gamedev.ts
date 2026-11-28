@@ -34,7 +34,11 @@ function normalizeFlow(flow: GameFlow): GameFlow {
         server: String(node.config?.server ?? '').slice(0, 300),
         tool: String(node.config?.tool ?? '').slice(0, 200),
         args: String(node.config?.args ?? '').slice(0, 4000),
-        delayMs: Math.max(0, Math.min(60000, Math.round(Number(node.config?.delayMs) || 500)))
+        delayMs: Math.max(0, Math.min(60000, Math.round(Number(node.config?.delayMs) || 500))),
+        mode: (node.config?.mode === 'remote' ? 'remote' : 'local') as 'local' | 'remote',
+        baseUrl: String(node.config?.baseUrl ?? '').slice(0, 300),
+        workflowId: String(node.config?.workflowId ?? '').slice(0, 120),
+        workflowName: String(node.config?.workflowName ?? '').slice(0, 120)
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

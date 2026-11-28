@@ -21,6 +21,8 @@ import type {
   AgentTaskInput,
   AgentTaskStatus,
   GameFlow,
+  GameComfyRunInput,
+  GameComfyRunResult,
   GameHttpRequestInput,
   GameHttpResponse,
   ComfyOutputFileList,
@@ -192,7 +194,9 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.gameDev.taskStatus, id, status),
     removeTask: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.gameDev.removeTask, id),
     httpRequest: (input: GameHttpRequestInput): Promise<GameHttpResponse> =>
-      ipcRenderer.invoke(IPC.gameDev.httpRequest, input)
+      ipcRenderer.invoke(IPC.gameDev.httpRequest, input),
+    comfyRun: (input: GameComfyRunInput): Promise<GameComfyRunResult> =>
+      ipcRenderer.invoke(IPC.gameDev.comfyRun, input)
   },
   agent: {
     list: (): Promise<AgentInfo[]> => ipcRenderer.invoke(IPC.agent.list),

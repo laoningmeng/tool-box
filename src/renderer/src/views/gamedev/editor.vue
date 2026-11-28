@@ -15,6 +15,7 @@ import {
 import type {
   AgentInfo,
   AgentTask,
+  ComfyWorkflow,
   GameFlow,
   GameFlowEdge,
   GameFlowNode,
@@ -123,6 +124,15 @@ const NODE_DEFS: NodeDef[] = [
     defaults: { server: '', tool: '', args: '' }
   },
   {
+    type: 'comfy',
+    label: 'ComfyUI 生成',
+    color: '#f97316',
+    desc: '调用本地 / 远程 ComfyUI 跑指定流程',
+    group: '集成',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { mode: 'local', baseUrl: 'http://127.0.0.1:8188', workflowId: '', workflowName: '', task: '' }
+  },
+  {
     type: 'delay',
     label: '延时等待',
     color: '#64748b',
@@ -155,6 +165,7 @@ const tasks = ref<AgentTask[]>([])
 const agents = ref<AgentInfo[]>([])
 const runLog = ref<string[]>([])
 const immersive = ref(false)
+const workflows = ref<ComfyWorkflow[]>([])
 
 const canvasRef = ref<HTMLElement | null>(null)
 const connecting = ref<{ from: string; fromPort: string; x: number; y: number } | null>(null)
@@ -390,6 +401,11 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
       return { title: `${config.method || 'GET'} 请求`, sub: config.url || '（未填 URL）' }
     case 'mcp':
       return { title: config.server || '未填 MCP 服务', sub: config.tool || '（未填工具名）' }
+    case 'comfy':
+      return {
+        title: config.workflowName || '未选择流程',
+        sub: `${config.mode === 'remote' ? config.baseUrl || '远程地址未填' : '本地 ComfyUI'}`
+      }
     case 'delay':
       return { title: `等待 ${config.delayMs ?? 1000} ms`, sub: '执行到此处会暂停' }
     case 'task':
@@ -470,12 +486,14 @@ async function loadFlow(): Promise<void> {
 }
 
 async function loadSideData(): Promise<void> {
-  const [taskList, agentList] = await Promise.all([
+  const [taskList, agentList, workflowList] = await Promise.all([
     window.api.gameDev.listTasks(),
-    window.api.agent.list()
+    window.api.agent.list(),
+    window.api.comfy.workflows()
   ])
   tasks.value = taskList
   agents.value = agentList
+  workflows.value = workflowList
 }
 
 /* ------------------------------ 运行引擎 ------------------------------ */
@@ -535,6 +553,43 @@ async function runHttpNode(node: GameFlowNode): Promise<void> {
   runLog.value.push(`  ✓ HTTP ${result.status}${result.ok ? '' : '（非 2xx）'}：${result.body.slice(0, 120)}`)
 }
 
+async function runComfyNode(node: GameFlowNode): Promise<void> {
+  const workflowId = node.config.workflowId ?? ''
+  if (!workflowId) {
+    runLog.value.push('  ✗ ComfyUI：还没选工作流')
+    return
+  }
+  const prompt = node.config.task || ''
+  if (node.config.mode === 'remote') {
+    const baseUrl = node.config.baseUrl || ''
+    runLog.value.push(`  → 远程 ComfyUI：${baseUrl} · 流程 ${node.config.workflowName || workflowId}`)
+    const result = await window.api.gameDev.comfyRun({ baseUrl, workflowId, prompt })
+    runLog.value.push(`  ${result.ok ? '✓' : '✗'} ${result.message}`)
+    return
+  }
+  runLog.value.push(`  → 本地 ComfyUI：流程 ${node.config.workflowName || workflowId}`)
+  try {
+    const { jobId } = await window.api.comfy.run({ workflowId, inputs: { prompt } })
+    const deadline = Date.now() + 240000
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      const job = await window.api.comfy.job(jobId)
+      if (!job) break
+      if (job.status === 'success') {
+        runLog.value.push(`  ✓ 生成完成：${(job.outputs ?? []).map((item) => item.filename).join(', ') || '无输出'}`)
+        return
+      }
+      if (job.status === 'failed' || job.status === 'canceled') {
+        runLog.value.push(`  ✗ 任务失败：${job.message || job.status}`)
+        return
+      }
+    }
+    runLog.value.push('  ✗ 等待本地 ComfyUI 超时')
+  } catch (error) {
+    runLog.value.push(`  ✗ ${(error as Error).message}`)
+  }
+}
+
 async function runNode(node: GameFlowNode, depth: number): Promise<void> {
   if (depth > 60) {
     runLog.value.push('  ⚠ 流程太深，停止执行')
@@ -555,6 +610,9 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       runLog.value.push(
         `  · MCP 调用 ${node.config.server || '（未填服务）'} / ${node.config.tool || '（未填工具）'}（参数见节点配置；接入 MCP 客户端后可真实执行）`
       )
+      break
+    case 'comfy':
+      await runComfyNode(node)
       break
     case 'delay':
       await new Promise((resolve) => setTimeout(resolve, Math.min(node.config.delayMs ?? 1000, 5000)))
@@ -1001,6 +1059,65 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                   </el-form-item>
                 </template>
 
+                <template v-else-if="selectedNode.type === 'comfy'">
+                  <el-form-item label="服务">
+                    <el-radio-group
+                      :model-value="selectedNode.config.mode || 'local'"
+                      @update:model-value="
+                        (value: string | number | boolean | undefined) => {
+                          selectedNode!.config.mode = value === 'remote' ? 'remote' : 'local'
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-radio-button label="local">本地 ComfyUI</el-radio-button>
+                      <el-radio-button label="remote">远程 ComfyUI</el-radio-button>
+                    </el-radio-group>
+                  </el-form-item>
+                  <el-form-item v-if="selectedNode.config.mode === 'remote'" label="远程地址">
+                    <el-input
+                      v-model="selectedNode.config.baseUrl"
+                      placeholder="http://127.0.0.1:8188 或 https://example.com/comfy"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="工作流">
+                    <el-select
+                      :model-value="selectedNode.config.workflowId || ''"
+                      placeholder="选择工作流"
+                      filterable
+                      @update:model-value="
+                        (value: string) => {
+                          selectedNode!.config.workflowId = value
+                          selectedNode!.config.workflowName =
+                            workflows.find((item) => item.id === value)?.name ?? ''
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-option
+                        v-for="workflow in workflows"
+                        :key="workflow.id"
+                        :label="`${workflow.name}（${workflow.nodeCount} 节点）`"
+                        :value="workflow.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="提示词（覆盖流程里的正向提示词）">
+                    <el-input
+                      v-model="selectedNode.config.task"
+                      type="textarea"
+                      :rows="4"
+                      maxlength="2000"
+                      placeholder="留空则用流程里的原始提示词"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <p class="agent-hint">
+                    本地模式走应用内的 ComfyUI 设置（出图会进媒体库）；远程模式直接请求该地址。跑的是「工作流管理」里的流程。
+                  </p>
+                </template>
+
                 <template v-else-if="selectedNode.type === 'delay'">
                   <el-form-item label="等待毫秒">
                     <el-input-number
@@ -1372,6 +1489,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   border-color: transparent;
   background: var(--accent);
   color: #fff;
+}
+
+.agent-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  line-height: 1.7;
 }
 
 .inspector-type-hint {
