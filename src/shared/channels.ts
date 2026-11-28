@@ -62,6 +62,12 @@ export const IPC = {
     runtime: 'python:runtime',
     restart: 'python:restart'
   },
+  spineWorkbench: {
+    status: 'spine-workbench:status',
+    start: 'spine-workbench:start',
+    stop: 'spine-workbench:stop',
+    open: 'spine-workbench:open'
+  },
   doll: {
     list: 'doll:list',
     create: 'doll:create',

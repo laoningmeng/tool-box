@@ -18,6 +18,7 @@ import type {
   ComfyOutputFileList,
   PsdLayerImage,
   PsdLayerSheet,
+  SpineWorkbenchStatus,
   DollCharacter,
   DollCharacterInput,
   DollOutfit,
@@ -177,6 +178,12 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.media.removeMany, ids),
     batches: (): Promise<MediaBatch[]> => ipcRenderer.invoke(IPC.media.batches),
     removeBatch: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.media.removeBatch, id)
+  },
+  spineWorkbench: {
+    status: (): Promise<SpineWorkbenchStatus> => ipcRenderer.invoke(IPC.spineWorkbench.status),
+    start: (): Promise<SpineWorkbenchStatus> => ipcRenderer.invoke(IPC.spineWorkbench.start),
+    stop: (): Promise<SpineWorkbenchStatus> => ipcRenderer.invoke(IPC.spineWorkbench.stop),
+    openInBrowser: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.spineWorkbench.open)
   },
   doll: {
     list: (): Promise<DollCharacter[]> => ipcRenderer.invoke(IPC.doll.list),

@@ -40,3 +40,8 @@ Thumbs.db
 *.local
 .env.local
 .env.*.local
+
+# Spine 美术工作台（sidecar 服务）
+spine-workbench/node_modules/
+spine-workbench/web/node_modules/
+spine-workbench/data/

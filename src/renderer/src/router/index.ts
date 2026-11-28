@@ -62,6 +62,12 @@ const router = createRouter({
           meta: { title: 'Spine 预览器', group: '骨骼动画' }
         },
         {
+          path: 'spine/workbench',
+          name: 'spine-workbench',
+          component: () => import('@renderer/views/spine/workbench.vue'),
+          meta: { title: '美术工作台', group: '骨骼动画' }
+        },
+        {
           path: 'paperdoll',
           name: 'paperdoll',
           component: () => import('@renderer/views/paperdoll/index.vue'),

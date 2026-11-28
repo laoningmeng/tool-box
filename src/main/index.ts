@@ -4,6 +4,7 @@ import { app, BrowserWindow, Tray, Menu, nativeImage, shell } from 'electron'
 import { initStore, getDb, getLogsDir } from './store'
 import { registerIpc } from './ipc'
 import { pythonRunner } from './python'
+import { stop as stopSpineWorkbench } from './services/spine-workbench'
 import { log } from './logger'
 
 let mainWindow: BrowserWindow | null = null
@@ -119,5 +120,7 @@ if (!gotLock) {
 
   app.on('before-quit', () => {
     void pythonRunner.stop()
+    // 美术工作台是独立 Node 进程，退出应用时一并结束，避免留下孤儿服务
+    void stopSpineWorkbench()
   })
 }

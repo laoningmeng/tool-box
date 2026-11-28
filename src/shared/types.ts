@@ -273,6 +273,24 @@ export interface MediaBatch {
   layers: Array<{ filename: string; subfolder: string; storage?: string; label?: string }>
 }
 
+/** Spine 美术工作台（sidecar 服务）状态 */
+export interface SpineWorkbenchStatus {
+  running: boolean
+  starting: boolean
+  port: number
+  url: string
+  pid: number | null
+  error: string
+  logTail: string[]
+}
+
+export interface SpineWorkbenchApi {
+  status(): Promise<SpineWorkbenchStatus>
+  start(): Promise<SpineWorkbenchStatus>
+  stop(): Promise<SpineWorkbenchStatus>
+  openInBrowser(): Promise<{ ok: boolean }>
+}
+
 export interface ComfyOutputFile {
   filename: string
   subfolder?: string
@@ -757,4 +775,5 @@ export interface BridgeApi {
   comfy: ComfyApi
   media: MediaApi
   doll: DollApi
+  spineWorkbench: SpineWorkbenchApi
 }

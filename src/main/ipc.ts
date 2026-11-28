@@ -72,6 +72,11 @@ import {
   saveDollOutfit
 } from './services/doll'
 import {
+  start as spineWorkbenchStart,
+  status as spineWorkbenchStatus,
+  stop as spineWorkbenchStop
+} from './services/spine-workbench'
+import {
   exportModelGroup,
   getModelConfigView,
   importModels,
@@ -367,6 +372,15 @@ export function registerIpc(): void {
   })
 
   /* -------------------------------- ComfyUI -------------------------------- */
+  ipcMain.handle(IPC.spineWorkbench.status, () => spineWorkbenchStatus())
+  ipcMain.handle(IPC.spineWorkbench.start, () => spineWorkbenchStart())
+  ipcMain.handle(IPC.spineWorkbench.stop, () => spineWorkbenchStop())
+  ipcMain.handle(IPC.spineWorkbench.open, async () => {
+    const current = await spineWorkbenchStart()
+    if (!current.running) return { ok: false }
+    await shell.openExternal(current.url)
+    return { ok: true }
+  })
   ipcMain.handle(IPC.doll.list, () => listDollCharacters())
   ipcMain.handle(IPC.doll.create, (_event, input: Parameters<typeof createDollCharacter>[0]) =>
     createDollCharacter(input)

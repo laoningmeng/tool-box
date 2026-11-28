@@ -1,0 +1,22 @@
+﻿{
+    "name":  "spine-art-workbench",
+    "version":  "1.0.0",
+    "description":  "",
+    "main":  "server/index.js",
+    "scripts":  {
+                    "start":  "node server/index.js",
+                    "build":  "npm --prefix web run build"
+                },
+    "keywords":  [
+
+                 ],
+    "author":  "",
+    "license":  "ISC",
+    "dependencies":  {
+                         "express":  "^5.3.0",
+                         "multer":  "^2.5.0",
+                         "sharp":  "^0.35.5",
+                         "ws":  "^8.23.0"
+                     },
+    "type":  "module"
+}

@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build:spine": "node spine-viewer/tools/build-single.mjs .",
+    "spine:workbench": "node spine-workbench/server/index.js",
+    "spine:workbench:web": "npm --prefix spine-workbench/web run dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",

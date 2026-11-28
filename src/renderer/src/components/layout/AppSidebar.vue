@@ -47,7 +47,10 @@ const navItems: NavItem[] = [
     path: '/spine',
     title: '骨骼动画',
     icon: Film,
-    children: [{ path: '/spine', title: 'Spine 预览器' }]
+    children: [
+      { path: '/spine', title: 'Spine 预览器' },
+      { path: '/spine/workbench', title: '美术工作台' }
+    ]
   },
   {
     path: '/paperdoll',

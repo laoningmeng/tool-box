@@ -1,0 +1,18 @@
+{
+  "port": 5180,
+  "comfyUrl": "http://127.0.0.1:8188",
+  "spineExe": "D:\\software\\Spine pro 3.8.75\\Spine.com",
+  "godotExe": "D:\\software\\Godot\\Godot_v4.7.2-stable_win64.exe",
+  "libraryRoots": [
+    "D:\\BaiduNetdiskDownload\\spine",
+    "C:\\Users\\15313\\Downloads\\S020-肉鸽换装-MiniFantasyCharacters"
+  ],
+  "workflows": {
+    "t2i": "C:\\Users\\15313\\Desktop\\工作流\\image_z_image_turbo.json",
+    "i2i": "C:\\Users\\15313\\Desktop\\工作流\\three_side_image.json",
+    "removeBg": "C:\\Users\\15313\\Desktop\\工作流\\remove_background_workflow.json",
+    "t2a": "C:\\Users\\15313\\Desktop\\工作流\\text_to_audio.json"
+  },
+  "stylePresets": [],
+  "dataDir": "D:\\workspace\\AI\\dp-pose-11-16\\.userdata\\spine-workbench\\data"
+}
