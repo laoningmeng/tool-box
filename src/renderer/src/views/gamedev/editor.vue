@@ -844,15 +844,25 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
     case 'upload':
       return {
         title: `${(config.files ?? []).length} 个文件`,
-        sub: config.targetDir || (config.files ?? []).map((f) => f.name).slice(0, 2).join('、') || '（还没选文件）'
+        sub:
+          (config.files ?? []).map((f) => f.name).slice(0, 2).join('、') ||
+          (config.targetDir ? '已设置目标目录' : '（还没选文件）')
       }
     case 'batchcomfy': {
       const progress = batchProgress.value[node.id]
+      const processor = processorNode(node)
+      const framesSource = framesSourceNode(node)
       return {
-        title: config.workflowName || '未选择工作流',
-        sub: progress
+        title: progress
           ? `进度 ${progress.done}/${progress.total}${progress.failed ? ` · 失败 ${progress.failed}` : ''}`
-          : config.batchOutputDir || '（批量处理上游图片序列）'
+          : processor
+            ? `处理器：${processor.title}`
+            : '未接处理组件',
+        sub: framesSource
+          ? `帧序列：${framesSource.title}`
+          : config.batchSourceDir
+            ? '帧序列：来自目录'
+            : '帧序列：未连接'
       }
     }
     case 'frames': {
@@ -860,8 +870,10 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
       return {
         title: frameStrategyLabel(node.config.frameStrategy),
         sub: result
-          ? `已抽 ${result.count} 帧 · ${result.dir}`
-          : node.config.frameOutputDir || '（还没设置输出目录）'
+          ? `已抽 ${result.count} 帧`
+          : node.config.frameOutputDir
+            ? '已设置输出目录'
+            : '（还没设置输出目录）'
       }
     }
     case 'video':
@@ -871,13 +883,18 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
           node.config.videoKind === 'media'
             ? '媒体库'
             : node.config.videoKind === 'file'
-              ? node.config.videoRef || '本地视频'
-              : node.config.videoRef || '远程 URL'
+              ? '本地文件'
+              : '远程 URL'
       }
     case 'image':
       return {
         title: node.config.imageName || '未选择图片',
-        sub: node.config.imageKind === 'media' ? '媒体库' : node.config.imageKind === 'file' ? node.config.imageRef || '本地文件' : node.config.imageRef || '远程 URL'
+        sub:
+          node.config.imageKind === 'media'
+            ? '媒体库'
+            : node.config.imageKind === 'file'
+              ? '本地文件'
+              : '远程 URL'
       }
     case 'llm':
       return {
