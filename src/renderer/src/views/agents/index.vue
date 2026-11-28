@@ -11,6 +11,7 @@ const route = useRoute()
 const AGENT_META: Record<string, { name: string; tagline: string; color: string }> = {
   dsh: { name: 'DeepSeek Harness', tagline: 'DeepSeek 官方编码 Agent', color: '#4f46e5' },
   codex: { name: 'Codex', tagline: 'OpenAI Codex 编码 Agent', color: '#10b981' },
+  opencode: { name: 'OpenCode', tagline: 'SST 开源终端编码 Agent', color: '#0ea5e9' },
   zcode: { name: 'ZCode', tagline: '智谱 ZCode 编码 Agent', color: '#f59e0b' }
 }
 

@@ -50,6 +50,7 @@ const navItems: NavItem[] = [
     children: [
       { path: '/agents/dsh', title: 'DeepSeek Harness' },
       { path: '/agents/codex', title: 'Codex' },
+      { path: '/agents/opencode', title: 'OpenCode' },
       { path: '/agents/zcode', title: 'ZCode' }
     ]
   },

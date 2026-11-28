@@ -62,6 +62,26 @@ const DEFINITIONS: AgentDefinition[] = [
     launchCommand: 'codex'
   },
   {
+    id: 'opencode',
+    name: 'OpenCode',
+    description: '开源的终端编码 Agent（SST opencode），支持多模型与本地服务。',
+    cliNames: ['opencode', 'opencode.cmd'],
+    processPatterns: ['opencode.exe', 'opencode'],
+    configCandidates: [
+      path.join(HOME, '.config', 'opencode'),
+      path.join(HOME, '.opencode'),
+      path.join(APPDATA, 'opencode'),
+      path.join(LOCALAPPDATA, 'opencode')
+    ],
+    installCandidates: [
+      path.join(LOCALAPPDATA, 'Programs', 'opencode'),
+      path.join(APPDATA, 'npm', 'node_modules', 'opencode-ai'),
+      path.join(HOME, '.bun', 'install', 'global', 'node_modules', 'opencode-ai'),
+      'D:\\software\\opencode'
+    ],
+    launchCommand: 'opencode'
+  },
+  {
     id: 'zcode',
     name: 'ZCode',
     description: '智谱 ZCode 编码 Agent（本地 CLI / 编辑器）。',

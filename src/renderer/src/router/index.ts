@@ -78,6 +78,12 @@ const router = createRouter({
           meta: { title: 'Codex', group: 'Agent 管理' }
         },
         {
+          path: 'agents/opencode',
+          name: 'agent-opencode',
+          component: () => import('@renderer/views/agents/index.vue'),
+          meta: { title: 'OpenCode', group: 'Agent 管理' }
+        },
+        {
           path: 'agents/zcode',
           name: 'agent-zcode',
           component: () => import('@renderer/views/agents/index.vue'),
