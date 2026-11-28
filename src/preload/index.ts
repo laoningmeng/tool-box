@@ -49,6 +49,8 @@ import type {
   LlmChatResult,
   LlmConfigInput,
   LlmConfigView,
+  WebhookEvent,
+  WebhookStatus,
   GameHttpResponse,
   ComfyOutputFileList,
   PsdLayerImage,
@@ -211,6 +213,17 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.media.removeMany, ids),
     batches: (): Promise<MediaBatch[]> => ipcRenderer.invoke(IPC.media.batches),
     removeBatch: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.media.removeBatch, id)
+  },
+  webhook: {
+    status: (): Promise<WebhookStatus> => ipcRenderer.invoke(IPC.webhook.status),
+    start: (): Promise<WebhookStatus> => ipcRenderer.invoke(IPC.webhook.start),
+    stop: (): Promise<WebhookStatus> => ipcRenderer.invoke(IPC.webhook.stop),
+    events: (): Promise<WebhookEvent[]> => ipcRenderer.invoke(IPC.webhook.events),
+    onHit: (callback: (event: WebhookEvent) => void): (() => void) => {
+      const listener = (_event: unknown, payload: WebhookEvent) => callback(payload)
+      ipcRenderer.on(IPC.webhook.hit, listener)
+      return () => ipcRenderer.removeListener(IPC.webhook.hit, listener)
+    }
   },
   llm: {
     config: (): Promise<LlmConfigView> => ipcRenderer.invoke(IPC.llm.config),

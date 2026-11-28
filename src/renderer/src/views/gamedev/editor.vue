@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElNotification } from 'element-plus'
 import {
   ArrowLeft,
   Close,
@@ -20,6 +20,8 @@ import {
 import type {
   AgentInfo,
   AgentTask,
+  WebhookEvent,
+  WebhookStatus,
   ComfyWorkflow,
   GameFfmpegStatus,
   LlmConfigView,
@@ -163,6 +165,15 @@ const NODE_DEFS: NodeDef[] = [
     group: '集成',
     outputs: [{ port: 'out', label: '下一步' }],
     defaults: { model: 'deepseek-chat', system: '', task: '', temperature: 0.7 }
+  },
+  {
+    type: 'webhook',
+    label: '回调入口',
+    color: '#4f46e5',
+    desc: '接收 Webhook 调用（本地 HTTP 入口），可自动触发流程',
+    group: '集成',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { webhookToken: '', webhookAutoRun: true }
   },
   {
     type: 'comfy',
@@ -321,6 +332,9 @@ const framesResults = ref<Record<string, { count: number; dir: string; files: st
 const framesPreviews = ref<Record<string, string[]>>({})
 const framesLoading = ref(false)
 const batchProgress = ref<Record<string, { done: number; total: number; failed: number }>>({})
+const webhookStatus = ref<WebhookStatus | null>(null)
+const webhookEvents = ref<WebhookEvent[]>([])
+let unsubscribeWebhook: (() => void) | null = null
 const batchImagePaths = ref<Record<string, string[]>>({})
 const imageSaveResults = ref<Record<string, { paths: string[]; dir: string }>>({})
 const imageSavePreviews = ref<Record<string, string[]>>({})
@@ -389,6 +403,69 @@ const agentOptions = computed(() =>
     installed: agent.cli.some((cli) => cli.found) || agent.process.running
   }))
 )
+
+function randomWebhookToken(): string {
+  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
+  let token = ''
+  for (let index = 0; index < 20; index += 1) {
+    token += chars[Math.floor(Math.random() * chars.length)]
+  }
+  return token
+}
+
+async function refreshWebhook(): Promise<void> {
+  try {
+    webhookStatus.value = await window.api.webhook.status()
+    webhookEvents.value = await window.api.webhook.events()
+  } catch {
+    webhookStatus.value = null
+  }
+}
+
+async function toggleWebhookServer(): Promise<void> {
+  webhookStatus.value = webhookStatus.value?.running
+    ? await window.api.webhook.stop()
+    : await window.api.webhook.start()
+}
+
+function webhookUrl(token: string): string {
+  return `${webhookStatus.value?.baseUrl || 'http://127.0.0.1:18573'}/hook/${token || '请先生成token'}`
+}
+
+async function copyWebhookUrl(token: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(webhookUrl(token))
+    ElMessage.success('Webhook 地址已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动选择地址')
+  }
+}
+
+function handleWebhookHit(event: WebhookEvent): void {
+  void refreshWebhook()
+  if (event.flowId === flowId.value) {
+    const hitLog = `⚡ 收到 Webhook 调用（${event.method}）· ${event.payload ? event.payload.slice(0, 160) : '空请求体'}`
+    sidebarTab.value = 'tasks'
+    const targetNode = nodes.value.find((item) => item.id === event.nodeId)
+    if (targetNode?.config.webhookAutoRun !== false) {
+      if (running.value) {
+        runLog.value.push(hitLog)
+        return
+      }
+      ElMessage.info('收到 Webhook 调用，自动运行流程')
+      void runFlow(hitLog)
+    } else {
+      runLog.value.push(hitLog)
+      ElNotification({ title: '收到 Webhook 调用', message: event.flowName, type: 'info' })
+    }
+    return
+  }
+  ElNotification({
+    title: '收到 Webhook 调用',
+    message: `${event.flowName}（当前不在该流程）`,
+    type: 'info'
+  })
+}
 
 function newNodeId(): string {
   return `node_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
@@ -528,6 +605,9 @@ async function restoreVersion(version: GameFlow): Promise<void> {
 
 function addNodeAt(type: GameFlowNodeType, x: number, y: number): void {
   const node = makeNode(type)
+  if (node.type === 'webhook' && !node.config.webhookToken) {
+    node.config.webhookToken = randomWebhookToken()
+  }
   node.x = Math.round(x - NODE_W / 2)
   node.y = Math.round(y - NODE_H / 2)
   nodes.value.push(node)
@@ -952,6 +1032,11 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
         sub:
           (config.files ?? []).map((f) => f.name).slice(0, 2).join('、') ||
           (config.targetDir ? '已设置目标目录' : '（还没选文件）')
+      }
+    case 'webhook':
+      return {
+        title: '回调入口',
+        sub: config.webhookToken ? `token …${config.webhookToken.slice(-6)}` : '（还没有 token）'
       }
     case 'batchcomfy': {
       const progress = batchProgress.value[node.id]
@@ -2047,6 +2132,11 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
     case 'batchcomfy':
       await runBatchComfyNode(node)
       break
+    case 'webhook':
+      runLog.value.push(
+        `  · 回调入口：token ${node.config.webhookToken || '（无）'}（Webhook 地址见节点配置）`
+      )
+      break
     case 'imagesave':
       await runImageSaveNode(node)
       break
@@ -2122,22 +2212,24 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
   }
 }
 
-async function runFlow(): Promise<void> {
+async function runFlow(initialLog = ''): Promise<void> {
   if (!nodes.value.length) {
     ElMessage.warning('先加几个节点')
     return
   }
   running.value = true
   runningNodeId.value = ''
-  runLog.value = []
+  runLog.value = initialLog ? [initialLog] : []
   try {
     if (dirty.value) {
       const saved = await save()
       if (!saved) return
     }
-    const start = nodes.value.find((node) => node.type === 'start')
+    const start =
+      nodes.value.find((node) => node.type === 'start') ??
+      nodes.value.find((node) => node.type === 'webhook')
     if (!start) {
-      ElMessage.warning('需要有一个「开始」节点')
+      ElMessage.warning('需要有一个「开始」或「回调入口」节点')
       return
     }
     await runNode(start, 0)
@@ -2320,12 +2412,19 @@ watch(
 )
 
 onMounted(async () => {
+  void window.api.webhook.start().then((status) => {
+    webhookStatus.value = status
+  })
+  void refreshWebhook()
+  unsubscribeWebhook = window.api.webhook.onHit(handleWebhookHit)
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('keyup', onKeyup)
   window.addEventListener('blur', onWindowBlur)
   await Promise.all([loadFlow(), loadSideData()])
 })
 onBeforeUnmount(() => {
+  unsubscribeWebhook?.()
+  unsubscribeWebhook = null
   stopFramePlay()
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('keyup', onKeyup)
@@ -3198,6 +3297,60 @@ onBeforeUnmount(() => {
                     </el-button>
                     <span class="text-muted">保存在本机（safeStorage 加密）</span>
                   </div>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'webhook'">
+                  <el-form-item label="Webhook 服务">
+                    <el-tag :type="webhookStatus?.running ? 'success' : 'info'" size="small">
+                      {{ webhookStatus?.running ? `运行中 :${webhookStatus.port}` : '未启动' }}
+                    </el-tag>
+                    <el-button size="small" style="margin-left: 8px" @click="toggleWebhookServer">
+                      {{ webhookStatus?.running ? '停止' : '启动' }}
+                    </el-button>
+                    <el-button size="small" @click="refreshWebhook">刷新</el-button>
+                  </el-form-item>
+                  <el-form-item label="Token">
+                    <div class="size-row">
+                      <el-input v-model="selectedNode.config.webhookToken" placeholder="生成或填写 token" @input="markDirty" />
+                      <el-button size="small" @click="selectedNode!.config.webhookToken = randomWebhookToken(); markDirty()">
+                        生成
+                      </el-button>
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="调用地址">
+                    <div class="webhook-url">
+                      <span class="mono">{{ webhookUrl(selectedNode.config.webhookToken || '') }}</span>
+                      <el-button link size="small" @click="copyWebhookUrl(selectedNode.config.webhookToken || '')">
+                        复制
+                      </el-button>
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="收到调用后">
+                    <el-switch
+                      :model-value="selectedNode.config.webhookAutoRun !== false"
+                      active-text="自动运行流程"
+                      size="small"
+                      @update:model-value="
+                        (value: string | number | boolean) => {
+                          selectedNode!.config.webhookAutoRun = Boolean(value)
+                          markDirty()
+                        }
+                      "
+                    />
+                  </el-form-item>
+                  <el-form-item label="最近调用">
+                    <div v-if="webhookEvents.length" class="webhook-events">
+                      <div v-for="event in webhookEvents.slice(0, 10)" :key="event.receivedAt + event.token" class="webhook-event">
+                        <span class="mono">{{ formatTime(event.receivedAt) }}</span>
+                        <span>{{ event.flowName }}</span>
+                        <span class="mono webhook-event__payload">{{ event.payload ? event.payload.slice(0, 120) : '(空)' }}</span>
+                      </div>
+                    </div>
+                    <span v-else class="text-muted">还没有收到调用</span>
+                  </el-form-item>
+                  <p class="agent-hint">
+                    外部系统 POST 到上面的地址即可触发本流程（请求体不限制 JSON）；只监听本机 127.0.0.1，默认端口 18573。
+                  </p>
                 </template>
 
                 <template v-else-if="selectedNode.type === 'batchcomfy'">
@@ -4390,6 +4543,48 @@ onBeforeUnmount(() => {
 .frames-preview__hint {
   margin: 0;
   font-size: 11px;
+}
+
+.webhook-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  font-size: 10.5px;
+}
+
+.webhook-url .mono {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.webhook-events {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.webhook-event {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-size: 10px;
+}
+
+.webhook-event__payload {
+  color: var(--text-tertiary);
+  word-break: break-all;
 }
 
 .batch-progress {

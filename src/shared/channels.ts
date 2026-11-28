@@ -62,6 +62,13 @@ export const IPC = {
     runtime: 'python:runtime',
     restart: 'python:restart'
   },
+  webhook: {
+    status: 'webhook:status',
+    start: 'webhook:start',
+    stop: 'webhook:stop',
+    events: 'webhook:events',
+    hit: 'webhook:hit'
+  },
   llm: {
     config: 'llm:config',
     saveConfig: 'llm:save-config',

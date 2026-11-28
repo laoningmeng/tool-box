@@ -71,6 +71,12 @@ import { copyFiles, pickFiles } from './services/gamedev-files'
 import { pickVideo, resolveVideo, saveVideo, saveVideoTo } from './services/gamedev-videos'
 import { extractFrames, getFfmpegStatus } from './services/gamedev-frames'
 import {
+  getWebhookStatus,
+  listWebhookEvents,
+  startWebhookServer,
+  stopWebhookServer
+} from './services/gamedev-webhook'
+import {
   dispatchAgentTask,
   listAgentTasks,
   listFlowHistory,
@@ -401,6 +407,12 @@ export function registerIpc(): void {
   })
 
   /* -------------------------------- ComfyUI -------------------------------- */
+  ipcMain.handle(IPC.webhook.status, () => getWebhookStatus())
+  ipcMain.handle(IPC.webhook.start, () => startWebhookServer())
+  ipcMain.handle(IPC.webhook.stop, () => stopWebhookServer())
+  ipcMain.handle(IPC.webhook.events, () => listWebhookEvents())
+  // 应用启动后自动开启 Webhook 回调入口（只监听 127.0.0.1:18573）
+  startWebhookServer()
   ipcMain.handle(IPC.llm.config, () => getLlmConfigView())
   ipcMain.handle(IPC.llm.saveConfig, (_event, input: LlmConfigInput) => saveLlmConfig(input))
   ipcMain.handle(IPC.llm.chat, (_event, input: LlmChatInput) => llmChat(input))

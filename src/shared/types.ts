@@ -291,6 +291,7 @@ export type GameFlowNodeType =
   | 'video'
   | 'frames'
   | 'batchcomfy'
+  | 'webhook'
   | 'delay'
   | 'end'
 
@@ -370,6 +371,9 @@ export interface GameFlowNodeConfig {
   /** imagesave：图片保存目录 / 文件名前缀 */
   imageSaveDir?: string
   imageSavePrefix?: string
+  /** webhook：回调 token / 收到调用后是否自动运行流程 */
+  webhookToken?: string
+  webhookAutoRun?: boolean
 }
 
 export interface GameFlowNode {
@@ -495,6 +499,34 @@ export interface GameVideoResolveResult {
 export interface GameVideoSaveInput {
   dataUrl: string
   suggestedName?: string
+}
+
+export interface WebhookStatus {
+  running: boolean
+  port: number
+  baseUrl: string
+  hits: number
+  error?: string
+}
+
+export interface WebhookEvent {
+  token: string
+  flowId: string
+  flowName: string
+  nodeId: string
+  nodeTitle: string
+  method: string
+  payload: string
+  receivedAt: string
+}
+
+export interface WebhookApi {
+  status(): Promise<WebhookStatus>
+  start(): Promise<WebhookStatus>
+  stop(): Promise<WebhookStatus>
+  events(): Promise<WebhookEvent[]>
+  /** 订阅调用事件，返回取消订阅函数 */
+  onHit(callback: (event: WebhookEvent) => void): () => void
 }
 
 export interface GameFfmpegStatus {
@@ -1152,4 +1184,5 @@ export interface BridgeApi {
   agent: AgentApi
   gameDev: GameDevApi
   llm: LlmApi
+  webhook: WebhookApi
 }

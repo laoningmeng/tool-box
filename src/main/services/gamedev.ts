@@ -99,7 +99,9 @@ function normalizeFlow(flow: GameFlow): GameFlow {
           Math.min(1800, Math.round(Number(node.config?.batchTimeoutSec) || 240))
         ),
         imageSaveDir: String(node.config?.imageSaveDir ?? '').slice(0, 1000),
-        imageSavePrefix: String(node.config?.imageSavePrefix ?? 'img').slice(0, 60)
+        imageSavePrefix: String(node.config?.imageSavePrefix ?? 'img').slice(0, 60),
+        webhookToken: String(node.config?.webhookToken ?? '').slice(0, 80),
+        webhookAutoRun: node.config?.webhookAutoRun !== false
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))
