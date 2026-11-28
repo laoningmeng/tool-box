@@ -714,15 +714,17 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
 /* ------------------------------ 保存 / 加载 ------------------------------ */
 
 function toFlow(): GameFlow {
-  return {
+  // 深拷贝成纯数据：节点配置里有 files / images 等嵌套数组，直接传 Vue 响应式代理会报 "could not be cloned"
+  const plain = (value: unknown) => JSON.parse(JSON.stringify(value))
+  return plain({
     id: flowId.value,
     name: flowName.value.trim() || '未命名流程',
     description: flowDesc.value,
-    nodes: nodes.value.map((node) => ({ ...node, config: { ...node.config } })),
-    edges: edges.value.map((edge) => ({ ...edge })),
+    nodes: nodes.value,
+    edges: edges.value,
     createdAt: createdAt.value,
     updatedAt: ''
-  }
+  }) as GameFlow
 }
 
 async function save(): Promise<GameFlow | null> {
