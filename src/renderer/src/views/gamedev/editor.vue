@@ -220,6 +220,15 @@ function formatFileSize(bytes: number): string {
   return `${bytes} B`
 }
 
+/** 节点卡片内预览图高度：跟随节点高度缩放，太小就不显示 */
+function nodePreviewHeight(node: GameFlowNode): number {
+  return Math.max(26, Math.min(140, Math.round(nodeHeight(node) * 0.32)))
+}
+
+function showNodePreview(node: GameFlowNode): boolean {
+  return nodeHeight(node) >= 100
+}
+
 function nodeWidth(node: GameFlowNode): number {
   return Math.max(MIN_NODE_W, Math.min(MAX_NODE_W, node.width ?? NODE_W))
 }
@@ -1947,23 +1956,26 @@ onBeforeUnmount(() => {
               </header>
               <div class="node__body">
                 <img
-                  v-if="node.type === 'image' && imagePreviews[node.id]"
+                  v-if="node.type === 'image' && imagePreviews[node.id] && showNodePreview(node)"
                   :src="imagePreviews[node.id].dataUrl"
                   class="node__thumb"
+                  :style="{ height: `${nodePreviewHeight(node)}px` }"
                   alt=""
                 />
                 <img
-                  v-if="node.type === 'frames' && framesPreviews[node.id]?.length"
+                  v-if="node.type === 'frames' && framesPreviews[node.id]?.length && showNodePreview(node)"
                   :src="framesPreviews[node.id][0]"
                   class="node__thumb"
+                  :style="{ height: `${nodePreviewHeight(node)}px` }"
                   alt=""
                   title="点击预览所有抽帧"
                   @pointerdown.stop
                   @click.stop="openFramesPreview(node)"
                 />
                 <div
-                  v-if="node.type === 'video' && videoPreviews[node.id]"
+                  v-if="node.type === 'video' && videoPreviews[node.id] && showNodePreview(node)"
                   class="node__video"
+                  :style="{ height: `${nodePreviewHeight(node)}px` }"
                   title="点击播放视频"
                   @pointerdown.stop
                   @click.stop="openVideoDialog(node)"
@@ -1971,8 +1983,27 @@ onBeforeUnmount(() => {
                   <video :src="videoPreviews[node.id].dataUrl" muted preload="metadata" playsinline />
                   <span class="node__video-play">▶</span>
                 </div>
-                <span class="node__agent">{{ nodeSummary(node).title }}</span>
-                <span class="node__task">{{ nodeSummary(node).sub }}</span>
+                <div class="node__text">
+                  <span class="node__agent">{{ nodeSummary(node).title }}</span>
+                  <span
+                    v-if="
+                      !(
+                        (node.type === 'image' || node.type === 'video' || node.type === 'frames') &&
+                        showNodePreview(node) &&
+                        nodeHeight(node) < 160
+                      )
+                    "
+                    class="node__task"
+                  >
+                    {{ nodeSummary(node).sub }}
+                  </span>
+                  <span
+                    v-if="!showNodePreview(node) && (node.type === 'image' || node.type === 'video' || node.type === 'frames')"
+                    class="node__preview-hint"
+                  >
+                    放大节点可预览
+                  </span>
+                </div>
               </div>
               <span class="port port--in" @pointerup.stop="finishConnect($event, node)" />
               <span
@@ -3174,13 +3205,28 @@ onBeforeUnmount(() => {
 .node__body {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   padding: 8px 10px;
   font-size: 10.5px;
   color: var(--text-secondary);
   min-height: 0;
-  max-height: calc(100% - 30px);
+  height: calc(100% - 30px);
+  box-sizing: border-box;
   overflow: hidden;
+}
+
+.node__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.node__preview-hint {
+  font-size: 9.5px;
+  color: var(--text-tertiary);
+  opacity: 0.8;
 }
 
 .node__agent {
@@ -3190,6 +3236,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .node__task {
@@ -3270,7 +3317,7 @@ onBeforeUnmount(() => {
   position: relative;
   width: 100%;
   height: 40px;
-  margin-bottom: 2px;
+  flex: 0 0 auto;
   border-radius: 4px;
   overflow: hidden;
   cursor: pointer;
@@ -3311,9 +3358,9 @@ onBeforeUnmount(() => {
 .node__thumb {
   width: 100%;
   height: 34px;
+  flex: 0 0 auto;
   object-fit: cover;
   border-radius: 4px;
-  margin-bottom: 2px;
   display: block;
 }
 
