@@ -18,6 +18,7 @@ import type {
   AgentInfo,
   AgentLaunchResult,
   AgentRunResult,
+  DshCliStatus,
   AgentTask,
   AgentTaskInput,
   AgentTaskStatus,
@@ -280,7 +281,10 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.agent.openDir, target),
     launch: (id: string): Promise<AgentLaunchResult> => ipcRenderer.invoke(IPC.agent.launch, id),
     runTask: (input: AgentRunInput): Promise<AgentRunResult> =>
-      ipcRenderer.invoke(IPC.agent.runTask, input)
+      ipcRenderer.invoke(IPC.agent.runTask, input),
+    dshCliStatus: (): Promise<DshCliStatus> => ipcRenderer.invoke(IPC.agent.dshCliStatus),
+    saveDshApiKey: (apiKey: string): Promise<DshCliStatus> =>
+      ipcRenderer.invoke(IPC.agent.saveDshApiKey, apiKey)
   },
   spineWorkbench: {
     status: (): Promise<SpineWorkbenchStatus> => ipcRenderer.invoke(IPC.spineWorkbench.status),

@@ -103,6 +103,8 @@ export const IPC = {
   agent: {
     list: 'agent:list',
     runTask: 'agent:run-task',
+    dshCliStatus: 'agent:dsh-cli-status',
+    saveDshApiKey: 'agent:save-dsh-key',
     openDir: 'agent:open-dir',
     launch: 'agent:launch'
   },

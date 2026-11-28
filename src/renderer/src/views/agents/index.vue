@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { CopyDocument, FolderOpened, Refresh, VideoPlay } from '@element-plus/icons-vue'
-import type { AgentInfo, AgentTask } from '@shared/types'
+import { CopyDocument, FolderOpened, Key, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import type { AgentInfo, AgentTask, DshCliStatus } from '@shared/types'
 
 /** Agent 管理：检测本机的 DeepSeek Harness / Codex / ZCode，查看路径与进程，可打开目录、启动 CLI */
 const route = useRoute()
@@ -20,6 +20,9 @@ const loading = ref(false)
 const launching = ref(false)
 const tasks = ref<AgentTask[]>([])
 const tasksLoading = ref(false)
+const dshStatus = ref<DshCliStatus | null>(null)
+const dshKeyInput = ref('')
+const dshKeySaving = ref(false)
 let taskTimer: number | null = null
 
 const agentId = computed(() => String(route.path.split('/').filter(Boolean).pop() ?? 'dsh'))
@@ -50,6 +53,32 @@ function formatTime(iso: string): string {
   return date.toLocaleString('zh-CN', { hour12: false })
 }
 
+async function loadDshStatus(): Promise<void> {
+  try {
+    dshStatus.value = await window.api.agent.dshCliStatus()
+  } catch {
+    dshStatus.value = null
+  }
+}
+
+async function saveDshKey(): Promise<void> {
+  const key = dshKeyInput.value.trim()
+  if (!key) {
+    ElMessage.warning('请先粘贴 DeepSeek API Key（sk- 开头）')
+    return
+  }
+  dshKeySaving.value = true
+  try {
+    dshStatus.value = await window.api.agent.saveDshApiKey(key)
+    dshKeyInput.value = ''
+    ElMessage.success('已写入 DSH CLI 凭据（原文件已备份）')
+  } catch (error) {
+    ElMessage.error(`保存失败：${(error as Error).message}`)
+  } finally {
+    dshKeySaving.value = false
+  }
+}
+
 async function loadTasks(): Promise<void> {
   tasksLoading.value = true
   try {
@@ -72,7 +101,7 @@ async function removeTask(task: AgentTask): Promise<void> {
 }
 
 async function refresh(): Promise<void> {
-  await Promise.all([loadTasks(), refreshAgents()])
+  await Promise.all([loadTasks(), refreshAgents(), loadDshStatus()])
 }
 
 async function refreshAgents(): Promise<void> {
@@ -280,6 +309,39 @@ onBeforeUnmount(() => {
         </section>
       </div>
 
+      <section v-if="agentId === 'dsh'" class="panel dsh-credentials">
+        <header class="panel__head">
+          <h3 class="panel__title">CLI 凭据（dsh headless / acp）</h3>
+          <span class="text-muted">桌面版登录与 CLI 是两套凭据</span>
+        </header>
+        <div class="panel__body dsh-credentials__body">
+          <div class="agent-row">
+            <span class="agent-row__label">当前 Key</span>
+            <span class="agent-row__value mono">{{ dshStatus?.hasApiKey ? dshStatus.maskedApiKey : '未配置' }}</span>
+          </div>
+          <div class="agent-row">
+            <span class="agent-row__label">桌面会话</span>
+            <span class="agent-row__value mono">{{ dshStatus?.sessionId || '未检测到（任务将开新会话执行）' }}</span>
+          </div>
+          <div class="dsh-key-row">
+            <el-input
+              v-model="dshKeyInput"
+              type="password"
+              show-password
+              placeholder="粘贴有效的 DeepSeek API Key（sk-...）"
+              :disabled="dshKeySaving"
+              @keyup.enter="saveDshKey"
+            />
+            <el-button type="primary" :icon="Key" :loading="dshKeySaving" @click="saveDshKey">写入</el-button>
+          </div>
+          <p class="agent-hint">
+            dsh CLI 使用 <code>{{ dshStatus?.credentialsFile || '~/.dsh/.credentials.yaml' }}</code> 里的
+            DEEPSEEK_API_KEY；Key 失效时 Agent 任务会报 AUTH 失败。写入前会自动备份该文件。
+            配置成功后，Agent 任务会通过 <code>dsh headless --session-id</code> 推送到当前桌面会话执行。
+          </p>
+        </div>
+      </section>
+
       <section class="panel agent-tasks">
         <header class="panel__head">
           <h3 class="panel__title">任务（{{ agentTasks.length }}）</h3>
@@ -444,6 +506,33 @@ onBeforeUnmount(() => {
 .status-pill.is-off {
   border-color: var(--border-color);
   color: var(--text-tertiary);
+}
+
+.dsh-credentials {
+  margin-top: 4px;
+}
+
+.dsh-credentials__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dsh-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dsh-key-row .el-input {
+  flex: 1;
+}
+
+.agent-hint code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+  font-size: 10.5px;
 }
 
 .agent-tasks {

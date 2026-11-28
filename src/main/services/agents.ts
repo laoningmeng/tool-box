@@ -300,7 +300,11 @@ export function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
       resolve({ ok: false, exitCode: null, output: '', error: `工作目录不存在：${cwd}`, durationMs: 0 })
       return
     }
-    const runArgs = RUN_ARGS[definition.id] ?? ['--help']
+    const runArgs = [...(RUN_ARGS[definition.id] ?? ['--help'])]
+    // dsh：如果本应用运行在某个 DSH 桌面会话里，把任务追加进那个会话（推送给正在运行的桌面会话执行）
+    if (definition.id === 'dsh' && process.env.DSH_SESSION_ID) {
+      runArgs.push('--session-id', process.env.DSH_SESSION_ID)
+    }
     const promptB64 = Buffer.from(prompt, 'utf8').toString('base64')
     const argsLiteral = runArgs.map((item) => `'${item.replace(/'/g, "''")}'`).join(',')
     const script = [

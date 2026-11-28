@@ -710,6 +710,15 @@ export interface AgentLaunchResult {
   message?: string
 }
 
+export interface DshCliStatus {
+  credentialsFile: string
+  exists: boolean
+  hasApiKey: boolean
+  maskedApiKey: string
+  sessionId: string
+  cliHint: string
+}
+
 export interface AgentRunInput {
   agentId: string
   prompt: string
@@ -733,6 +742,10 @@ export interface AgentApi {
   openDir(target: string): Promise<{ ok: boolean; message?: string }>
   launch(id: string): Promise<AgentLaunchResult>
   runTask(input: AgentRunInput): Promise<AgentRunResult>
+  /** DSH CLI 凭据状态（API Key / 当前桌面会话 id） */
+  dshCliStatus(): Promise<DshCliStatus>
+  /** 写入 DSH CLI 使用的 DeepSeek API Key（自动备份 credentials 文件） */
+  saveDshApiKey(apiKey: string): Promise<DshCliStatus>
 }
 
 /** Spine 美术工作台（sidecar 服务）状态 */
