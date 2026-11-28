@@ -335,9 +335,11 @@ onBeforeUnmount(() => {
             <el-button type="primary" :icon="Key" :loading="dshKeySaving" @click="saveDshKey">写入</el-button>
           </div>
           <p class="agent-hint">
-            dsh CLI 使用 <code>{{ dshStatus?.credentialsFile || '~/.dsh/.credentials.yaml' }}</code> 里的
-            DEEPSEEK_API_KEY；Key 失效时 Agent 任务会报 AUTH 失败。写入前会自动备份该文件。
-            配置成功后，Agent 任务会通过 <code>dsh headless --session-id</code> 推送到当前桌面会话执行。
+            Agent 任务现在通过 <code>ACP</code> 调用桌面版自带的 dsh 运行时（走桌面版账号凭据，不需要额外 Key），
+            每次任务启动一个独立会话执行并回传结果。这里的 API Key 仅用于 <code>dsh headless</code> / API Key 模式兜底，
+            写入会保存到本应用 LLM 配置（加密存储）。
+            当前桌面会话：<code>{{ dshStatus?.sessionId || '未检测到' }}</code>（正在被桌面窗口占用，ACP 无法并发写入，
+            因此任务会在同级新会话执行）。
           </p>
         </div>
       </section>

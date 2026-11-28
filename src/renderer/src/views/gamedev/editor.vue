@@ -1361,7 +1361,7 @@ async function dispatchNode(node: GameFlowNode): Promise<boolean> {
     })
     tasks.value = [created, ...tasks.value]
     await window.api.gameDev.updateTaskStatus(created.id, 'running')
-    runLog.value.push(`  → 调起 ${agentName} CLI 执行任务…`)
+    runLog.value.push(`  → 调起 ${agentName} 执行任务…`)
     const result = await window.api.agent.runTask({
       agentId,
       prompt: task,

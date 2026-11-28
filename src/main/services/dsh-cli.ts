@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { log } from '../logger'
+import { getLlmApiKeyPlain, saveLlmConfig } from './llm'
 import type { DshCliStatus } from '../../shared/types'
 
 /**
@@ -22,7 +23,8 @@ function mask(key: string): string {
   return `${trimmed.slice(0, 6)}••••${trimmed.slice(-4)}`
 }
 
-function readApiKey(): string {
+/** 读取 .credentials.yaml 里旧的 DEEPSEEK_API_KEY（仅作为兜底 / 展示） */
+export function readStoredApiKey(): string {
   const file = credentialsFile()
   if (!fs.existsSync(file)) return ''
   const text = fs.readFileSync(file, 'utf8')
@@ -34,14 +36,18 @@ function readApiKey(): string {
 
 export function getDshCliStatus(): DshCliStatus {
   const file = credentialsFile()
-  const key = readApiKey()
+  // 优先用本应用 LLM 配置里保存的 DeepSeek Key（与 LLM 节点共用），否则回退到 DSH 旧凭据文件
+  const appKey = getLlmApiKeyPlain()
+  const key = appKey || readStoredApiKey()
   return {
     credentialsFile: file,
     exists: fs.existsSync(file),
     hasApiKey: Boolean(key),
     maskedApiKey: mask(key),
     sessionId: process.env.DSH_SESSION_ID ?? '',
-    cliHint: 'dsh CLI（headless / acp）使用这里配置的 API Key；桌面版登录用的是另一套账号凭据'
+    cliHint: appKey
+      ? 'Agent 任务通过 ACP 使用桌面版账号凭据执行；本应用 DeepSeek Key 作为 API Key 模式的兜底'
+      : 'Agent 任务通过 ACP 使用桌面版账号凭据执行（无需额外配置）；如需 API Key 模式可在这里填写'
   }
 }
 
@@ -50,18 +56,8 @@ export function saveDshApiKey(apiKey: string): DshCliStatus {
   if (!/^sk-[A-Za-z0-9._-]{10,}$/.test(value)) {
     throw new Error('API Key 格式不对：应以 sk- 开头')
   }
-  const file = credentialsFile()
-  if (!fs.existsSync(file)) throw new Error(`找不到 DSH 凭据文件：${file}`)
-  const text = fs.readFileSync(file, 'utf8')
-  const backup = `${file}.bak-${new Date().toISOString().replace(/[:.]/g, '-')}`
-  fs.copyFileSync(file, backup)
-  let next: string
-  if (/^(\s*)DEEPSEEK_API_KEY:.*$/m.test(text)) {
-    next = text.replace(/^(\s*)DEEPSEEK_API_KEY:.*$/m, `$1DEEPSEEK_API_KEY: ${value}`)
-  } else {
-    next = text.replace(/^refs:\s*$/m, `refs:\n  DEEPSEEK_API_KEY: ${value}`)
-  }
-  fs.writeFileSync(file, next, 'utf8')
-  log('info', '更新 DSH CLI API Key', `${mask(value)}（已备份 ${path.basename(backup)}）`)
+  // 写入本应用的 LLM 配置（safeStorage 加密），Agent 执行时通过环境变量 DEEPSEEK_API_KEY 传给 dsh CLI
+  saveLlmConfig({ apiKey: value })
+  log('info', '更新 DSH CLI API Key（LLM 配置）', mask(value))
   return getDshCliStatus()
 }

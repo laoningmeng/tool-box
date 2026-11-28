@@ -52,6 +52,11 @@ function readConfig() {
   return { ...fallback, ...stored }
 }
 
+/** 主进程内部使用：取明文 API Key（不会经 IPC 返回给渲染层） */
+export function getLlmApiKeyPlain(): string {
+  return open(readConfig().apiKey)
+}
+
 export function getLlmConfigView(): LlmConfigView {
   const config = readConfig()
   const key = open(config.apiKey)

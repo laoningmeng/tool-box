@@ -4,6 +4,7 @@ import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { shell } from 'electron'
 import { log } from '../logger'
+import { getLlmApiKeyPlain } from './llm'
 import type { AgentInfo, AgentLaunchResult, AgentRunInput, AgentRunResult } from '../../shared/types'
 
 /**
@@ -269,6 +270,141 @@ const RUN_ARGS: Record<string, string[]> = {
  * 真正调用 Agent CLI 执行任务（非交互：一次性任务，输出文本后退出）
  * 通过 PowerShell 传参，避免中文 / 空格 / 引号在 cmd 下被拆坏；prompt 用 base64 传输。
  */
+/** dsh 优先使用桌面版自带的新版 CLI（与桌面会话格式一致），否则回退 PATH 里的 dsh */
+function resolveDshLauncher(): { file: string; prefixArgs: string[]; bundled: boolean } | null {
+  const exe = process.env.DSH_NODE_EXECUTABLE
+  const installDir = process.env.DSH_INSTALL_DIR
+  if (exe && installDir) {
+    const bin = path.join(installDir, 'lib', 'bin.js')
+    try {
+      if (fs.existsSync(exe) && fs.existsSync(bin)) {
+        return { file: exe, prefixArgs: [bin], bundled: true }
+      }
+    } catch {
+      /* 忽略 asar 探测失败 */
+    }
+  }
+  const cli = findOnPath(DEFINITIONS.find((item) => item.id === 'dsh')?.cliNames ?? ['dsh'])
+  return cli ? { file: cli.path, prefixArgs: [], bundled: false } : null
+}
+
+/**
+ * 通过 ACP（Agent Client Protocol）驱动桌面版自带的 dsh 运行时执行任务
+ * - 用 Electron 以 node 模式运行 app.asar 内的新版 dsh CLI（与桌面会话同一套账号凭据）
+ * - initialize → session/new → session/prompt，实时收集 agent_message_chunk
+ */
+function runDshAcp(
+  prompt: string,
+  cwd: string,
+  timeoutMs: number,
+  exe: string,
+  bin: string
+): Promise<AgentRunResult> {
+  const startedAt = Date.now()
+  return new Promise((resolve) => {
+    const child = spawn(exe, [bin, '--profile', 'acp'], {
+      cwd,
+      windowsHide: true,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['pipe', 'pipe', 'pipe']
+    })
+    let buffer = ''
+    let text = ''
+    let sessionId = ''
+    let settled = false
+    const send = (message: Record<string, unknown>) => {
+      try {
+        child.stdin.write(JSON.stringify(message) + '\n')
+      } catch {
+        /* ignore */
+      }
+    }
+    const finish = (ok: boolean, error?: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      try {
+        child.kill()
+      } catch {
+        /* ignore */
+      }
+      resolve({
+        ok,
+        exitCode: ok ? 0 : 1,
+        output: text.trim(),
+        error,
+        command: 'dsh acp (session/new → session/prompt)',
+        durationMs: Date.now() - startedAt
+      })
+    }
+    const timer = setTimeout(() => finish(false, 'DSH ACP 执行超时'), timeoutMs)
+    const handle = (line: string) => {
+      let message: any
+      try {
+        message = JSON.parse(line)
+      } catch {
+        return
+      }
+      if (message.method === 'session/update') {
+        const update = message.params?.update
+        if (update?.sessionUpdate === 'agent_message_chunk') {
+          text += update.content?.text ?? ''
+        }
+        return
+      }
+      if (message.id === 1 && message.result) {
+        send({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'session/new',
+          params: { cwd, mcpServers: [] }
+        })
+        return
+      }
+      if (message.id === 2) {
+        if (message.error) {
+          finish(false, `DSH 会话创建失败：${message.error.message ?? 'unknown'}`)
+          return
+        }
+        sessionId = message.result?.sessionId ?? ''
+        send({
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'session/prompt',
+          params: { sessionId, prompt: [{ type: 'text', text: prompt }] }
+        })
+        return
+      }
+      if (message.id === 3) {
+        if (message.error) {
+          finish(false, `DSH 执行失败：${message.error.message ?? 'unknown'}`)
+          return
+        }
+        const stopReason = message.result?.stopReason
+        finish(stopReason !== 'error', stopReason === 'error' ? 'stopReason=error' : undefined)
+      }
+    }
+    child.stdout.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString('utf8')
+      let index
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).trim()
+        buffer = buffer.slice(index + 1)
+        if (line) handle(line)
+      }
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      const line = chunk.toString('utf8').trim()
+      if (line) log('info', 'dsh acp stderr', line.slice(0, 200))
+    })
+    child.on('error', (error) => finish(false, error.message))
+    child.on('close', () => {
+      if (!settled) finish(false, 'DSH ACP 进程提前退出')
+    })
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: {} } })
+  })
+}
+
 export function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
   const startedAt = Date.now()
   return new Promise((resolve) => {
@@ -300,18 +436,34 @@ export function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
       resolve({ ok: false, exitCode: null, output: '', error: `工作目录不存在：${cwd}`, durationMs: 0 })
       return
     }
-    const runArgs = [...(RUN_ARGS[definition.id] ?? ['--help'])]
+    const launcher =
+      definition.id === 'dsh' ? resolveDshLauncher() : { file: cliFile, prefixArgs: [] as string[], bundled: false }
+    if (!launcher) {
+      resolve({ ok: false, exitCode: null, output: '', error: '没有找到 dsh 命令行', durationMs: 0 })
+      return
+    }
+    const runArgs = [...launcher.prefixArgs, ...(RUN_ARGS[definition.id] ?? ['--help'])]
     // dsh：如果本应用运行在某个 DSH 桌面会话里，把任务追加进那个会话（推送给正在运行的桌面会话执行）
-    if (definition.id === 'dsh' && process.env.DSH_SESSION_ID) {
+    // 只有桌面版自带的新版 CLI 才能读取新版会话事件；PATH 里的旧版会拒绝
+    if (definition.id === 'dsh' && launcher.bundled && process.env.DSH_SESSION_ID) {
       runArgs.push('--session-id', process.env.DSH_SESSION_ID)
     }
+    if (definition.id === 'dsh' && launcher.bundled) {
+      // 桌面版自带新版 dsh：通过 ACP 走账号凭据执行（headless 一次性 runner 无法组合会话 preset）
+      const timeoutMs = Math.max(30000, Math.min(1800000, Number(input.timeoutMs) || 600000))
+      log('info', 'Agent 执行任务（ACP）', `cwd=${cwd}`)
+      void runDshAcp(prompt, cwd, timeoutMs, launcher.file, launcher.prefixArgs[0] ?? '').then(resolve)
+      return
+    }
     const promptB64 = Buffer.from(prompt, 'utf8').toString('base64')
-    const argsLiteral = runArgs.map((item) => `'${item.replace(/'/g, "''")}'`).join(',')
+    // PowerShell 里 `& cmd 'a','b'` 会被当成"一个数组参数"，必须用 @() 数组 + splatting 展开
+    const arrayLiteral = runArgs.map((item) => `'${item.replace(/'/g, "''")}'`).join(', ')
     const script = [
       '$OutputEncoding = [System.Text.Encoding]::UTF8',
       '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
       `$prompt = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${promptB64}'))`,
-      `& '${cliFile.replace(/'/g, "''")}' ${runArgs.length ? argsLiteral : ''} $prompt`,
+      `$argList = @(${arrayLiteral})`,
+      `& '${cliFile.replace(/'/g, "''")}' @argList $prompt`,
       'exit $LASTEXITCODE'
     ].join('; ')
     const command = `${cliPath} ${runArgs.join(' ')} "<prompt>"`
