@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { BrowserWindow, dialog } from 'electron'
 import type {
+  GameVideoSaveToInput,
+  GameVideoSaveToResult,
   GameVideoPickResult,
   GameVideoResolveInput,
   GameVideoResolveResult,
@@ -92,6 +94,31 @@ export async function resolveVideo(input: GameVideoResolveInput): Promise<GameVi
       }
     }
     return { ok: false, error: `未知来源：${kind}` }
+  } catch (error) {
+    return { ok: false, error: (error as Error).message }
+  }
+}
+
+/** 直接保存到指定目录（不弹对话框），同名文件自动加时间后缀 */
+export async function saveVideoTo(
+  input: GameVideoSaveToInput
+): Promise<GameVideoSaveToResult> {
+  const dataUrl = String(input?.dataUrl ?? '')
+  const targetDir = String(input?.targetDir ?? '').trim()
+  if (!dataUrl.startsWith('data:')) return { ok: false, error: '没有可保存的视频数据' }
+  if (!targetDir) return { ok: false, error: '还没有设置保存位置' }
+  try {
+    fs.mkdirSync(targetDir, { recursive: true })
+    const baseName = String(input.fileName || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_')
+    const ext = path.extname(baseName) || '.mp4'
+    const stem = path.basename(baseName, ext)
+    let target = path.join(targetDir, baseName)
+    if (fs.existsSync(target)) {
+      target = path.join(targetDir, `${stem}_${Date.now().toString(36)}${ext}`)
+    }
+    const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1)
+    fs.writeFileSync(target, Buffer.from(base64, 'base64'))
+    return { ok: true, path: target }
   } catch (error) {
     return { ok: false, error: (error as Error).message }
   }

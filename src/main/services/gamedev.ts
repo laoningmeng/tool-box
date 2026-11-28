@@ -63,7 +63,9 @@ function normalizeFlow(flow: GameFlow): GameFlow {
           ? node.config.videoKind
           : 'media') as 'media' | 'file' | 'url',
         videoRef: String(node.config?.videoRef ?? '').slice(0, 1000),
-        videoName: String(node.config?.videoName ?? '').slice(0, 200)
+        videoName: String(node.config?.videoName ?? '').slice(0, 200),
+        videoSaveDir: String(node.config?.videoSaveDir ?? '').slice(0, 1000),
+        videoSaveName: String(node.config?.videoSaveName ?? '').slice(0, 200)
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

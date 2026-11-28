@@ -240,6 +240,8 @@ const mediaItems = ref<MediaItem[]>([])
 const imagePreviews = ref<Record<string, { dataUrl: string; name: string }>>({})
 const videoPreviews = ref<Record<string, { dataUrl: string; name: string }>>({})
 const videoLoading = ref(false)
+const videoDialogVisible = ref(false)
+const videoDialogNodeId = ref('')
 const imageLoading = ref(false)
 const llmConfig = ref<LlmConfigView | null>(null)
 const keyDialogVisible = ref(false)
@@ -1052,18 +1054,69 @@ function selectMediaVideo(node: GameFlowNode, mediaId: string): void {
   void loadVideoPreview(node)
 }
 
-async function saveVideoNode(): Promise<void> {
-  const node = selectedNode.value
-  if (!node) return
-  if (!videoPreviews.value[node.id]) await loadVideoPreview(node)
-  const preview = videoPreviews.value[node.id]
-  if (!preview) {
+async function ensureVideoPreview(node: GameFlowNode): Promise<string> {
+  if (videoPreviews.value[node.id]?.dataUrl) return videoPreviews.value[node.id].dataUrl
+  await loadVideoPreview(node)
+  return videoPreviews.value[node.id]?.dataUrl ?? ''
+}
+
+function videoFileName(node: GameFlowNode, name: string): string {
+  const custom = (node.config.videoSaveName ?? '').trim()
+  if (!custom) return name || 'video.mp4'
+  return /\.(mp4|webm|mov|mkv|avi|gif)$/i.test(custom) ? custom : `${custom}.mp4`
+}
+
+/** 播放视频（节点卡片 / 检查器点开） */
+function openVideoDialog(node: GameFlowNode): void {
+  videoDialogNodeId.value = node.id
+  videoDialogVisible.value = true
+  if (!videoPreviews.value[node.id]?.dataUrl) void loadVideoPreview(node)
+}
+
+/** 保存：有指定目录就直接写进去，没有就弹「另存为」 */
+async function saveVideoNode(node?: GameFlowNode): Promise<boolean> {
+  const target = node ?? selectedNode.value
+  if (!target) return false
+  const dataUrl = await ensureVideoPreview(target)
+  if (!dataUrl) {
+    ElMessage.warning('还没有可保存的视频')
+    return false
+  }
+  const saveDir = (target.config.videoSaveDir ?? '').trim()
+  const name = videoFileName(target, videoPreviews.value[target.id]?.name || target.config.videoName || 'video.mp4')
+  if (saveDir) {
+    const result = await window.api.gameDev.saveVideoTo({ dataUrl, targetDir: saveDir, fileName: name })
+    if (result.ok) {
+      ElMessage.success(`已保存到：${result.path}`)
+      return true
+    }
+    ElMessage.error(result.error || '保存失败')
+    return false
+  }
+  const result = await window.api.gameDev.saveVideo({
+    dataUrl,
+    suggestedName: name
+  })
+  if (result.ok) {
+    ElMessage.success(`已保存：${result.path}`)
+    return true
+  }
+  if (!result.canceled) ElMessage.error(result.error || '保存失败')
+  return false
+}
+
+/** 另存为（总是弹系统保存框） */
+async function saveVideoAs(node?: GameFlowNode): Promise<void> {
+  const target = node ?? selectedNode.value
+  if (!target) return
+  const dataUrl = await ensureVideoPreview(target)
+  if (!dataUrl) {
     ElMessage.warning('还没有可保存的视频')
     return
   }
   const result = await window.api.gameDev.saveVideo({
-    dataUrl: preview.dataUrl,
-    suggestedName: preview.name || node.config.videoName || 'video.mp4'
+    dataUrl,
+    suggestedName: videoFileName(target, videoPreviews.value[target.id]?.name || target.config.videoName || 'video.mp4')
   })
   if (result.ok) ElMessage.success(`已保存：${result.path}`)
   else if (!result.canceled) ElMessage.error(result.error || '保存失败')
@@ -1277,11 +1330,20 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
     case 'upload':
       await runUploadNode(node)
       break
-    case 'video':
+    case 'video': {
       runLog.value.push(
-        `  · 视频节点：${node.config.videoName || node.config.videoRef || '（未选择）'}（可在右侧预览 / 保存）`
+        `  · 视频节点：${node.config.videoName || node.config.videoRef || '（未选择）'}`
       )
+      const saveDir = (node.config.videoSaveDir ?? '').trim()
+      if (!saveDir) {
+        runLog.value.push('  · 未设置保存位置，可在右侧点「保存视频」或填保存目录')
+        break
+      }
+      runLog.value.push(`  → 保存到：${saveDir}`)
+      const saved = await saveVideoNode(node)
+      if (saved) runLog.value.push('  ✓ 视频已保存')
       break
+    }
     case 'comfy':
       await runComfyNode(node)
       break
@@ -1686,6 +1748,16 @@ onBeforeUnmount(() => {
                   class="node__thumb"
                   alt=""
                 />
+                <div
+                  v-if="node.type === 'video' && videoPreviews[node.id]"
+                  class="node__video"
+                  title="点击播放视频"
+                  @pointerdown.stop
+                  @click.stop="openVideoDialog(node)"
+                >
+                  <video :src="videoPreviews[node.id].dataUrl" muted preload="metadata" playsinline />
+                  <span class="node__video-play">▶</span>
+                </div>
                 <span class="node__agent">{{ nodeSummary(node).title }}</span>
                 <span class="node__task">{{ nodeSummary(node).sub }}</span>
               </div>
@@ -1986,15 +2058,33 @@ onBeforeUnmount(() => {
                     </el-button>
                   </el-form-item>
 
+                  <el-form-item label="保存位置（目录）">
+                    <el-input
+                      v-model="selectedNode.config.videoSaveDir"
+                      placeholder="例如：D:/project/assets/videos（运行到此节点自动保存）"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="保存文件名（可选）">
+                    <el-input
+                      v-model="selectedNode.config.videoSaveName"
+                      placeholder="留空用原文件名，例如：walk_cycle.mp4"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+
                   <div v-if="videoPreviews[selectedNode.id]" class="image-preview-block">
-                    <video :src="videoPreviews[selectedNode.id].dataUrl" controls preload="metadata" />
+                    <video :src="videoPreviews[selectedNode.id].dataUrl" controls autoplay loop muted preload="metadata" />
                     <div class="image-preview-actions">
                       <span class="text-muted mono">{{ videoPreviews[selectedNode.id].name }}</span>
-                      <el-button size="small" type="primary" plain @click="saveVideoNode">保存视频</el-button>
+                      <div class="video-actions">
+                        <el-button size="small" type="primary" plain @click="saveVideoNode()">保存视频</el-button>
+                        <el-button size="small" @click="saveVideoAs()">另存为…</el-button>
+                      </div>
                     </div>
                   </div>
                   <p v-else class="agent-hint">
-                    选好视频后点「加载预览」；预览出来后可保存到本地（保存对话框自选路径，常见 mp4/webm/gif 均可）。
+                    选好视频后点「加载预览」；填了保存位置运行时会自动存盘，也可以手动「保存视频」/「另存为…」。
                   </p>
                 </template>
 
@@ -2291,6 +2381,27 @@ onBeforeUnmount(() => {
         </div>
       </aside>
     </div>
+
+    <el-dialog v-model="videoDialogVisible" title="视频预览" width="720px" append-to-body>
+      <div v-if="videoPreviews[videoDialogNodeId]" class="video-dialog">
+        <video :src="videoPreviews[videoDialogNodeId].dataUrl" controls autoplay loop muted playsinline />
+        <div class="image-preview-actions">
+          <span class="text-muted mono">{{ videoPreviews[videoDialogNodeId].name }}</span>
+          <div class="video-actions">
+            <el-button size="small" type="primary" plain @click="saveVideoNode(nodes.find((n) => n.id === videoDialogNodeId))">
+              保存视频
+            </el-button>
+            <el-button size="small" @click="saveVideoAs(nodes.find((n) => n.id === videoDialogNodeId))">
+              另存为…
+            </el-button>
+          </div>
+        </div>
+      </div>
+      <el-empty v-else description="视频还没有加载出来" :image-size="60" />
+      <template #footer>
+        <el-button @click="videoDialogVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="historyVisible" title="历史版本（每次保存自动留档，最多 10 份）" width="640px" append-to-body>
       <div v-loading="historyLoading" class="history-list">
@@ -2778,6 +2889,48 @@ onBeforeUnmount(() => {
   border-color: transparent;
   background: var(--accent);
   color: #fff;
+}
+
+.node__video {
+  position: relative;
+  width: 100%;
+  height: 40px;
+  margin-bottom: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+  cursor: pointer;
+  background: #000;
+}
+
+.node__video video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.node__video-play {
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 9px;
+  line-height: 14px;
+}
+
+.video-dialog video {
+  width: 100%;
+  max-height: 420px;
+  border-radius: var(--radius-md);
+  background: #000;
+}
+
+.video-actions {
+  display: flex;
+  gap: 6px;
 }
 
 .node__thumb {

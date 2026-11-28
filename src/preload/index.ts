@@ -35,6 +35,8 @@ import type {
   GameVideoResolveInput,
   GameVideoResolveResult,
   GameVideoSaveInput,
+  GameVideoSaveToInput,
+  GameVideoSaveToResult,
   GameVideoSaveResult,
   GameHttpRequestInput,
   LlmChatInput,
@@ -240,7 +242,9 @@ const api: BridgeApi = {
     resolveVideo: (input: GameVideoResolveInput): Promise<GameVideoResolveResult> =>
       ipcRenderer.invoke(IPC.gameDev.resolveVideo, input),
     saveVideo: (input: GameVideoSaveInput): Promise<GameVideoSaveResult> =>
-      ipcRenderer.invoke(IPC.gameDev.saveVideo, input)
+      ipcRenderer.invoke(IPC.gameDev.saveVideo, input),
+    saveVideoTo: (input: GameVideoSaveToInput): Promise<GameVideoSaveToResult> =>
+      ipcRenderer.invoke(IPC.gameDev.saveVideoTo, input)
   },
   agent: {
     list: (): Promise<AgentInfo[]> => ipcRenderer.invoke(IPC.agent.list),

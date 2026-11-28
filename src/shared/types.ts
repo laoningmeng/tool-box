@@ -340,6 +340,9 @@ export interface GameFlowNodeConfig {
   videoKind?: 'media' | 'file' | 'url'
   videoRef?: string
   videoName?: string
+  /** video：保存目录 / 保存文件名（运行时自动保存到这里） */
+  videoSaveDir?: string
+  videoSaveName?: string
 }
 
 export interface GameFlowNode {
@@ -465,6 +468,18 @@ export interface GameVideoSaveInput {
   suggestedName?: string
 }
 
+export interface GameVideoSaveToInput {
+  dataUrl: string
+  targetDir: string
+  fileName?: string
+}
+
+export interface GameVideoSaveToResult {
+  ok: boolean
+  path?: string
+  error?: string
+}
+
 export interface GameVideoSaveResult {
   ok: boolean
   canceled?: boolean
@@ -538,6 +553,7 @@ export interface GameDevApi {
   pickVideo(): Promise<GameVideoPickResult>
   resolveVideo(input: GameVideoResolveInput): Promise<GameVideoResolveResult>
   saveVideo(input: GameVideoSaveInput): Promise<GameVideoSaveResult>
+  saveVideoTo(input: GameVideoSaveToInput): Promise<GameVideoSaveToResult>
 }
 
 /** Agent 管理：本机编码 Agent 的检测结果 */
