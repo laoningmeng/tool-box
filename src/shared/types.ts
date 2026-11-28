@@ -521,6 +521,8 @@ export interface GameComfyRunResult {
 export interface GameDevApi {
   listFlows(): Promise<GameFlow[]>
   saveFlow(flow: GameFlow): Promise<GameFlow>
+  flowHistory(flowId: string): Promise<GameFlow[]>
+  restoreFlowVersion(flowId: string, versionAt: string): Promise<GameFlow>
   removeFlow(id: string): Promise<{ ok: boolean }>
   listTasks(): Promise<AgentTask[]>
   dispatchTask(input: AgentTaskInput): Promise<AgentTask>

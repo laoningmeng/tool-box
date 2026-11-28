@@ -213,6 +213,10 @@ const api: BridgeApi = {
   gameDev: {
     listFlows: (): Promise<GameFlow[]> => ipcRenderer.invoke(IPC.gameDev.flows),
     saveFlow: (flow: GameFlow): Promise<GameFlow> => ipcRenderer.invoke(IPC.gameDev.saveFlow, flow),
+    flowHistory: (flowId: string): Promise<GameFlow[]> =>
+      ipcRenderer.invoke(IPC.gameDev.flowHistory, flowId),
+    restoreFlowVersion: (flowId: string, versionAt: string): Promise<GameFlow> =>
+      ipcRenderer.invoke(IPC.gameDev.restoreFlowVersion, flowId, versionAt),
     removeFlow: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.gameDev.removeFlow, id),
     listTasks: (): Promise<AgentTask[]> => ipcRenderer.invoke(IPC.gameDev.tasks),
     dispatchTask: (input: AgentTaskInput): Promise<AgentTask> =>

@@ -94,11 +94,43 @@ export function saveGameFlow(flow: GameFlow): GameFlow {
     item.createdAt = now()
   }
   const index = db.gameFlows.findIndex((entry) => entry.id === item.id)
-  if (index >= 0) db.gameFlows[index] = item
-  else db.gameFlows.unshift(item)
+  if (index >= 0) {
+    // 覆盖前把旧版本存进历史，误覆盖 / 改坏了可以回滚
+    const history = db.flowHistory ?? (db.flowHistory = {})
+    const list = history[item.id] ?? (history[item.id] = [])
+    list.unshift(JSON.parse(JSON.stringify(db.gameFlows[index])) as GameFlow)
+    if (list.length > 10) list.length = 10
+    db.gameFlows[index] = item
+  } else {
+    db.gameFlows.unshift(item)
+  }
   persist()
   log('info', '保存开发流程', `${item.name}（${item.nodes.length} 节点 / ${item.edges.length} 连线）`)
   return item
+}
+
+/** 流程的历史版本（不含当前版本） */
+export function listFlowHistory(id: string): GameFlow[] {
+  const list = getDb().flowHistory?.[id] ?? []
+  return JSON.parse(JSON.stringify(list)) as GameFlow[]
+}
+
+/** 把某个历史版本恢复为当前版本（当前版本会先存进历史，便于再次撤销） */
+export function restoreFlowVersion(id: string, versionAt: string): GameFlow {
+  const db = getDb()
+  const snapshot = (db.flowHistory?.[id] ?? []).find((entry) => entry.updatedAt === versionAt)
+  if (!snapshot) throw new Error('历史版本不存在')
+  const index = db.gameFlows.findIndex((entry) => entry.id === id)
+  if (index < 0) throw new Error('流程不存在')
+  const history = db.flowHistory ?? (db.flowHistory = {})
+  const list = history[id] ?? (history[id] = [])
+  list.unshift(JSON.parse(JSON.stringify(db.gameFlows[index])) as GameFlow)
+  if (list.length > 10) list.length = 10
+  const restored = { ...JSON.parse(JSON.stringify(snapshot)) as GameFlow, updatedAt: now() }
+  db.gameFlows[index] = restored
+  persist()
+  log('info', '恢复流程历史版本', `${restored.name} · ${versionAt}`)
+  return restored
 }
 
 export function removeGameFlow(id: string): { ok: boolean } {

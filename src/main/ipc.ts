@@ -72,9 +72,11 @@ import { pickVideo, resolveVideo, saveVideo } from './services/gamedev-videos'
 import {
   dispatchAgentTask,
   listAgentTasks,
+  listFlowHistory,
   listGameFlows,
   removeAgentTask,
   removeGameFlow,
+  restoreFlowVersion,
   saveGameFlow,
   updateAgentTaskStatus
 } from './services/gamedev'
@@ -400,6 +402,10 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.llm.chat, (_event, input: LlmChatInput) => llmChat(input))
   ipcMain.handle(IPC.gameDev.flows, () => listGameFlows())
   ipcMain.handle(IPC.gameDev.saveFlow, (_event, flow: GameFlow) => saveGameFlow(flow))
+  ipcMain.handle(IPC.gameDev.flowHistory, (_event, id: string) => listFlowHistory(id))
+  ipcMain.handle(IPC.gameDev.restoreFlowVersion, (_event, id: string, versionAt: string) =>
+    restoreFlowVersion(id, versionAt)
+  )
   ipcMain.handle(IPC.gameDev.removeFlow, (_event, id: string) => removeGameFlow(id))
   ipcMain.handle(IPC.gameDev.tasks, () => listAgentTasks())
   ipcMain.handle(IPC.gameDev.dispatchTask, (_event, input: AgentTaskInput) => dispatchAgentTask(input))

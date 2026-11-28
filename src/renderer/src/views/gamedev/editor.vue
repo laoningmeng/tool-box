@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Close,
   Delete,
+  Clock,
   Fold,
   FullScreen,
   Expand,
@@ -224,6 +225,10 @@ const tasks = ref<AgentTask[]>([])
 const agents = ref<AgentInfo[]>([])
 const runLog = ref<string[]>([])
 const immersive = ref(false)
+const historyVisible = ref(false)
+const historyList = ref<GameFlow[]>([])
+const historyLoading = ref(false)
+const restoring = ref('')
 const leftCollapsed = ref(false)
 const rightCollapsed = ref(false)
 
@@ -294,6 +299,41 @@ function makeNode(type: GameFlowNodeType, title?: string): GameFlowNode {
 
 function markDirty(): void {
   dirty.value = true
+}
+
+function formatTime(iso: string): string {
+  if (!iso) return '-'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  return date.toLocaleString('zh-CN', { hour12: false })
+}
+
+async function openHistory(): Promise<void> {
+  historyLoading.value = true
+  historyVisible.value = true
+  try {
+    historyList.value = await window.api.gameDev.flowHistory(flowId.value)
+  } catch (error) {
+    ElMessage.error(`读取历史失败：${(error as Error).message}`)
+    historyList.value = []
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+async function restoreVersion(version: GameFlow): Promise<void> {
+  if (restoring.value) return
+  restoring.value = version.updatedAt
+  try {
+    await window.api.gameDev.restoreFlowVersion(flowId.value, version.updatedAt)
+    await loadFlow()
+    ElMessage.success(`已恢复到 ${formatTime(version.updatedAt)} 的版本`)
+    historyVisible.value = false
+  } catch (error) {
+    ElMessage.error(`恢复失败：${(error as Error).message}`)
+  } finally {
+    restoring.value = ''
+  }
 }
 
 function addNodeAt(type: GameFlowNodeType, x: number, y: number): void {
@@ -1495,6 +1535,7 @@ onBeforeUnmount(() => {
         <span v-if="dirty" class="dirty-dot" title="未保存">● 未保存</span>
       </div>
       <div class="page-actions">
+        <el-button :icon="Clock" @click="openHistory">历史版本</el-button>
         <el-button :icon="MagicStick" @click="autoLayout">自动整理</el-button>
         <el-button :loading="saving" @click="save">保存</el-button>
         <el-button type="primary" :icon="VideoPlay" :loading="running" @click="runFlow">运行流程</el-button>
@@ -2251,6 +2292,34 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
+    <el-dialog v-model="historyVisible" title="历史版本（每次保存自动留档，最多 10 份）" width="640px" append-to-body>
+      <div v-loading="historyLoading" class="history-list">
+        <p v-if="!historyLoading && !historyList.length" class="text-muted history-empty">
+          还没有历史版本：保存一次后，下次保存时会把旧版本自动存进来。
+        </p>
+        <div v-for="version in historyList" :key="version.updatedAt" class="history-row">
+          <div class="history-row__main">
+            <strong>{{ version.name }}</strong>
+            <span class="text-muted">
+              {{ formatTime(version.updatedAt) }} · {{ version.nodes.length }} 节点 / {{ version.edges.length }} 连线
+            </span>
+          </div>
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :loading="restoring === version.updatedAt"
+            @click="restoreVersion(version)"
+          >
+            恢复此版本
+          </el-button>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="historyVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="keyDialogVisible" title="配置 DeepSeek API Key" width="460px" append-to-body>
       <p class="text-muted key-dialog-hint">
         Key 仅保存在本机数据库（safeStorage 加密），不会上传。可在
@@ -2843,6 +2912,49 @@ onBeforeUnmount(() => {
 .comfy-input-row__info {
   flex: none;
   color: var(--text-tertiary);
+}
+
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 420px;
+  overflow-y: auto;
+  min-height: 60px;
+}
+
+.history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.history-row__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.history-row__main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-row__main .text-muted {
+  font-size: 10.5px;
+}
+
+.history-empty {
+  margin: 6px 0;
+  font-size: 12px;
 }
 
 .llm-key-row {

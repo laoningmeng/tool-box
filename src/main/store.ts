@@ -48,6 +48,8 @@ export interface Database {
   agentTasks: AgentTask[]
   /** LLM 大模型配置 */
   llmConfig: LlmConfigStored
+  /** 开发流程的历史版本：flowId → 旧快照（最新在前，最多 10 份） */
+  flowHistory?: Record<string, GameFlow[]>
   /** 角色拆分批次（一次拆分的所有图层归一组） */
   mediaBatches: MediaBatch[]
 }
@@ -136,6 +138,7 @@ function seedDatabase(): Database {
     mediaBatches: [],
     gameFlows: [],
     agentTasks: [],
+    flowHistory: {},
     llmConfig: { apiKey: '', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' }
   }
 }
@@ -205,6 +208,7 @@ function mergeDefaults(raw: Partial<Database>): Database {
     mediaBatches: Array.isArray(raw.mediaBatches) ? (raw.mediaBatches as MediaBatch[]) : [],
     gameFlows: Array.isArray(raw.gameFlows) ? (raw.gameFlows as GameFlow[]) : [],
     agentTasks: Array.isArray(raw.agentTasks) ? (raw.agentTasks as AgentTask[]) : [],
+    flowHistory: (raw.flowHistory as Record<string, GameFlow[]>) ?? {},
     llmConfig: {
       apiKey: '',
       baseUrl: 'https://api.deepseek.com',
@@ -238,11 +242,36 @@ export function getDb(): Database {
   return db
 }
 
+/** 数据库滚动备份：最多每分钟一份，保留最近 60 份，防止流程等数据被误覆盖后无法找回 */
+let lastBackupAt = 0
+function rollingBackup(file: string): void {
+  const now = Date.now()
+  if (now - lastBackupAt < 60_000) return
+  lastBackupAt = now
+  try {
+    const dir = path.join(path.dirname(file), 'backups')
+    fs.mkdirSync(dir, { recursive: true })
+    const stamp = new Date(now).toISOString().replace(/[:.]/g, '-')
+    fs.copyFileSync(file, path.join(dir, `database-${stamp}.json`))
+    const files = fs
+      .readdirSync(dir)
+      .filter((name) => name.startsWith('database-') && name.endsWith('.json'))
+      .sort()
+    while (files.length > 60) {
+      const oldest = files.shift()
+      if (oldest) fs.unlinkSync(path.join(dir, oldest))
+    }
+  } catch {
+    /* 备份失败不影响主流程 */
+  }
+}
+
 export function persist(): void {
   if (!db || !dbFile) return
   const temp = `${dbFile}.tmp`
   fs.writeFileSync(temp, JSON.stringify(db, null, 2), 'utf-8')
   fs.renameSync(temp, dbFile)
+  rollingBackup(dbFile)
 }
 
 export function saveSettings(patch: Partial<AppSettings>): AppSettings {

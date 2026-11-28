@@ -70,6 +70,8 @@ export const IPC = {
   gameDev: {
     flows: 'game-dev:flows',
     saveFlow: 'game-dev:save-flow',
+    flowHistory: 'game-dev:flow-history',
+    restoreFlowVersion: 'game-dev:restore-flow-version',
     removeFlow: 'game-dev:remove-flow',
     tasks: 'game-dev:tasks',
     dispatchTask: 'game-dev:dispatch-task',
