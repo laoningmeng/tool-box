@@ -56,6 +56,12 @@ const router = createRouter({
           meta: { title: '流程列表', group: '工作流管理' }
         },
         {
+          path: 'spine',
+          name: 'spine',
+          component: () => import('@renderer/views/spine/index.vue'),
+          meta: { title: 'Spine 预览器', group: '骨骼动画' }
+        },
+        {
           path: 'paperdoll',
           name: 'paperdoll',
           component: () => import('@renderer/views/paperdoll/index.vue'),

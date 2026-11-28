@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Avatar,
+  Film,
   Box,
   Collection,
   Connection,
@@ -43,6 +44,12 @@ const navItems: NavItem[] = [
     ]
   },
   {
+    path: '/spine',
+    title: '骨骼动画',
+    icon: Film,
+    children: [{ path: '/spine', title: 'Spine 预览器' }]
+  },
+  {
     path: '/paperdoll',
     title: '纸娃娃系统',
     icon: Avatar,
@@ -71,7 +78,7 @@ const router = useRouter()
 
 const collapsed = computed(() => appStore.sidebarCollapsed)
 const activePath = computed(() => route.path)
-const expanded = ref<string[]>(['/models', '/workflow', '/paperdoll'])
+const expanded = ref<string[]>(['/models', '/workflow', '/paperdoll', '/spine'])
 
 function isActive(path: string): boolean {
   return activePath.value === path || activePath.value.startsWith(`${path}/`)

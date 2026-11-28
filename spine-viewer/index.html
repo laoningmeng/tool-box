@@ -1,0 +1,148 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>S020 肉鸽换装 · 预览器</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%23f2c14e%27/%3E%3Ctext x=%2716%27 y=%2723%27 font-size=%2720%27 text-anchor=%27middle%27 fill=%27%2320180a%27%3E%E2%97%88%3C/text%3E%3C/svg%3E" />
+<link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◈</span>
+      <div class="brand-text">
+        <h1>S020 · 肉鸽换装预览器</h1>
+        <p>Mini Fantasy Characters · Spine 骨骼动画 · 400+ 件装备随意搭配</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="btn-random" class="btn primary" title="随机一套搭配 (R)">🎲 随机换装</button>
+      <button id="btn-reset" class="btn" title="恢复默认搭配">↺ 重置</button>
+      <button id="btn-shot" class="btn" title="把当前画面存成 PNG">📷 截图</button>
+      <button id="btn-transparent" class="btn ghost" title="导出透明背景 PNG">透明截图</button>
+      <button id="btn-help" class="btn ghost" title="快捷键与说明">?</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage" id="stage">
+      <div class="stage-canvas" id="stage-canvas">
+        <canvas id="canvas"></canvas>
+      </div>
+
+      <div class="hud hud--top">
+        <div class="bg-swatches" id="bg-swatches" title="舞台背景"></div>
+        <div class="hud-group">
+          <button id="btn-bones" class="chip-btn" title="显示骨骼与网格 (B)">骨骼</button>
+          <button id="btn-fit" class="chip-btn" title="适应窗口 (F)">适应窗口</button>
+          <button id="btn-zoom-out" class="chip-btn icon" title="缩小">−</button>
+          <span class="zoom-label" id="zoom-label">100%</span>
+          <button id="btn-zoom-in" class="chip-btn icon" title="放大">+</button>
+        </div>
+      </div>
+
+      <div class="anim-bar" id="anim-bar">
+        <button id="btn-prev" class="icon-btn" title="上一个动画 (←)">⏮</button>
+        <button id="btn-play" class="icon-btn play" title="播放 / 暂停 (空格)">❚❚</button>
+        <button id="btn-next" class="icon-btn" title="下一个动画 (→)">⏭</button>
+        <div class="anim-meta">
+          <div class="anim-title" id="anim-title">—</div>
+          <div class="anim-sub" id="anim-sub">—</div>
+        </div>
+        <input type="range" id="scrub" class="scrub" min="0" max="1" step="0.001" value="0" />
+        <div class="time-label" id="time-label">0.00 / 0.00</div>
+        <label class="speed-ctl" title="播放速度">
+          <span>速度</span>
+          <input type="range" id="speed" min="0.1" max="2.5" step="0.1" value="1" />
+          <b id="speed-label">1.0×</b>
+        </label>
+        <button id="btn-loop" class="chip-btn on" title="循环播放">循环</button>
+      </div>
+    </section>
+
+    <aside class="panel">
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-tab="outfit">换装</button>
+        <button class="tab" data-tab="anim">动画</button>
+        <button class="tab" data-tab="info">信息</button>
+      </div>
+
+      <div class="pane" id="pane-outfit">
+        <div class="cat-chips" id="cat-chips"></div>
+        <div class="facet-rows" id="facet-rows"></div>
+        <div class="search-row">
+          <input id="search" type="search" placeholder="搜索装备（名字 / 品质 / 职业）" autocomplete="off" />
+          <span class="count" id="count"></span>
+        </div>
+        <div class="grid-wrap"><div class="grid" id="grid"></div></div>
+        <div class="current" id="current"></div>
+      </div>
+
+      <div class="pane hidden" id="pane-anim">
+        <p class="pane-hint">点击即可播放；带 ↻ 的动画会自动循环。</p>
+        <div class="anim-groups" id="anim-groups"></div>
+      </div>
+
+      <div class="pane hidden" id="pane-info">
+        <h2>当前搭配</h2>
+        <div class="outfit-list" id="outfit-list"></div>
+        <div class="code-row">
+          <input id="preset-code" class="code" readonly value="" />
+          <button id="btn-copy" class="btn small">复制搭配码</button>
+        </div>
+        <h2>导入搭配码</h2>
+        <div class="code-row">
+          <input id="preset-import" class="code" placeholder="粘贴搭配码后点击应用" />
+          <button id="btn-import" class="btn small">应用</button>
+        </div>
+        <h2>项目信息</h2>
+        <dl class="stats" id="stats"></dl>
+        <h2>怎么用</h2>
+        <ul class="tips">
+          <li>左边是实时预览；拖动画布可平移，滚轮缩放，双击恢复。</li>
+          <li>右侧「换装」里选类别（身体 / 发型 / 脸 / 左手 / 右手），点卡片即穿。</li>
+          <li>每类第一张「不显示」卡片可以脱掉该部位。</li>
+          <li>「随机换装」按肉鸽手感随机全身；搭配码可以分享给别人。</li>
+          <li>目前播放的是 <b>Spine 骨骼动画</b>，和游戏里跑的效果一致。</li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+
+  <div class="overlay" id="overlay">
+    <div class="overlay-card">
+      <div class="spinner" id="spinner"></div>
+      <h2 id="overlay-title">正在加载骨骼资源…</h2>
+      <p id="overlay-text">首次打开需要读取约 6MB 贴图</p>
+      <div class="progress"><div class="progress-in" id="progress-in"></div></div>
+    </div>
+  </div>
+
+  <div class="modal hidden" id="help-modal">
+    <div class="modal-card">
+      <h2>快捷键</h2>
+      <table class="keys">
+        <tr><td><kbd>空格</kbd></td><td>播放 / 暂停</td></tr>
+        <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>上一个 / 下一个动画</td></tr>
+        <tr><td><kbd>R</kbd></td><td>随机换装</td></tr>
+        <tr><td><kbd>F</kbd></td><td>适应窗口</td></tr>
+        <tr><td><kbd>B</kbd></td><td>显示骨骼</td></tr>
+        <tr><td><kbd>1</kbd>~<kbd>5</kbd></td><td>切换装备类别</td></tr>
+        <tr><td><kbd>拖拽</kbd> / <kbd>滚轮</kbd></td><td>平移 / 缩放</td></tr>
+      </table>
+      <p class="modal-note">这个项目导出的数据是 Spine 3.8 格式（<code>skeleton.spine = 3.8.75</code>），已用 4.2 运行时自动做了字段兼容处理，所以画面与 Spine 编辑器里一致。</p>
+      <button class="btn primary" id="help-close">知道了</button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/spine-webgl-4.2.js"></script>
+<script src="js/catalog.js"></script>
+<script src="js/loader.js"></script>
+<script src="js/viewer.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
+
