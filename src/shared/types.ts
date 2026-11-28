@@ -300,6 +300,8 @@ export interface GameFlowNodeConfig {
   /** agent 节点：分配给哪个 Agent（id / name 来自 Agent 管理） */
   agentId?: string
   agentName?: string
+  /** agent 节点的工作目录（可选） */
+  agentCwd?: string
   /** 任务描述 / 提示词 */
   task?: string
   /** 补充说明 */
@@ -412,7 +414,7 @@ export interface GameFlow {
   updatedAt: string
 }
 
-export type AgentTaskStatus = 'pending' | 'running' | 'done'
+export type AgentTaskStatus = 'pending' | 'running' | 'done' | 'failed'
 
 export interface AgentTask {
   id: string
@@ -424,6 +426,8 @@ export interface AgentTask {
   agentName: string
   task: string
   status: AgentTaskStatus
+  /** Agent 输出摘要 / 错误信息 */
+  message?: string
   createdAt: string
 }
 
@@ -650,7 +654,7 @@ export interface GameDevApi {
   removeFlow(id: string): Promise<{ ok: boolean }>
   listTasks(): Promise<AgentTask[]>
   dispatchTask(input: AgentTaskInput): Promise<AgentTask>
-  updateTaskStatus(id: string, status: AgentTaskStatus): Promise<{ ok: boolean }>
+  updateTaskStatus(id: string, status: AgentTaskStatus, message?: string): Promise<{ ok: boolean }>
   removeTask(id: string): Promise<{ ok: boolean }>
   httpRequest(input: GameHttpRequestInput): Promise<GameHttpResponse>
   comfyRun(input: GameComfyRunInput): Promise<GameComfyRunResult>
@@ -706,10 +710,29 @@ export interface AgentLaunchResult {
   message?: string
 }
 
+export interface AgentRunInput {
+  agentId: string
+  prompt: string
+  /** 工作目录（默认用户主目录） */
+  cwd?: string
+  /** 超时毫秒，默认 10 分钟 */
+  timeoutMs?: number
+}
+
+export interface AgentRunResult {
+  ok: boolean
+  exitCode: number | null
+  output: string
+  error?: string
+  command?: string
+  durationMs: number
+}
+
 export interface AgentApi {
   list(): Promise<AgentInfo[]>
   openDir(target: string): Promise<{ ok: boolean; message?: string }>
   launch(id: string): Promise<AgentLaunchResult>
+  runTask(input: AgentRunInput): Promise<AgentRunResult>
 }
 
 /** Spine 美术工作台（sidecar 服务）状态 */

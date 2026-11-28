@@ -24,6 +24,7 @@ function normalizeFlow(flow: GameFlow): GameFlow {
       config: {
         agentId: node.config?.agentId ? String(node.config.agentId).slice(0, 60) : '',
         agentName: node.config?.agentName ? String(node.config.agentName).slice(0, 60) : '',
+        agentCwd: String(node.config?.agentCwd ?? '').slice(0, 1000),
         task: String(node.config?.task ?? '').slice(0, 4000),
         note: String(node.config?.note ?? '').slice(0, 2000),
         expression: String(node.config?.expression ?? '').slice(0, 2000),
@@ -210,11 +211,16 @@ export function dispatchAgentTask(input: AgentTaskInput): AgentTask {
   return item
 }
 
-export function updateAgentTaskStatus(id: string, status: AgentTaskStatus): { ok: boolean } {
+export function updateAgentTaskStatus(
+  id: string,
+  status: AgentTaskStatus,
+  message?: string
+): { ok: boolean } {
   const db = getDb()
   const item = db.agentTasks.find((entry) => entry.id === id)
   if (!item) return { ok: false }
   item.status = status
+  if (message !== undefined) item.message = String(message).slice(0, 8000)
   persist()
   return { ok: true }
 }

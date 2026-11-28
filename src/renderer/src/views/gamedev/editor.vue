@@ -1360,9 +1360,35 @@ async function dispatchNode(node: GameFlowNode): Promise<boolean> {
       task
     })
     tasks.value = [created, ...tasks.value]
-    ElMessage.success(`已派发给 ${created.agentName}`)
-    return true
+    await window.api.gameDev.updateTaskStatus(created.id, 'running')
+    runLog.value.push(`  → 调起 ${agentName} CLI 执行任务…`)
+    const result = await window.api.agent.runTask({
+      agentId,
+      prompt: task,
+      cwd: node.config.agentCwd || undefined
+    })
+    const output = (result.output || '').trim()
+    const tail = output.split(/\r?\n/).filter(Boolean).slice(-8).join('\n')
+    if (tail) {
+      for (const line of tail.split('\n')) runLog.value.push(`  │ ${line.slice(0, 300)}`)
+    }
+    if (result.ok) {
+      await window.api.gameDev.updateTaskStatus(created.id, 'done', output)
+      created.status = 'done'
+      created.message = output
+      runLog.value.push(`  ✓ ${agentName} 执行完成（${Math.round(result.durationMs / 1000)}s）`)
+      ElMessage.success(`${agentName} 执行完成`)
+    } else {
+      const message = result.error || '执行失败'
+      await window.api.gameDev.updateTaskStatus(created.id, 'failed', output || message)
+      created.status = 'failed'
+      created.message = output || message
+      runLog.value.push(`  ✗ ${agentName} 执行失败：${message.slice(0, 300)}`)
+      ElMessage.error(`${agentName} 执行失败：${message.slice(0, 120)}`)
+    }
+    return result.ok
   } catch (error) {
+    runLog.value.push(`  ✗ 派发失败：${(error as Error).message}`)
     ElMessage.error(`派发失败：${(error as Error).message}`)
     return false
   }
@@ -2867,6 +2893,13 @@ onBeforeUnmount(() => {
                       />
                     </el-select>
                   </el-form-item>
+                  <el-form-item label="工作目录（可选）">
+                    <el-input
+                      v-model="selectedNode.config.agentCwd"
+                      placeholder="留空用用户主目录，例如 D:/projects/my-game"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
                   <el-form-item label="任务内容 / 提示词">
                     <el-input
                       v-model="selectedNode.config.task"
@@ -3684,6 +3717,7 @@ onBeforeUnmount(() => {
                   <el-button link size="small" :icon="Close" @click="removeTask(task)" />
                 </div>
                 <p class="task-mini__text">{{ task.task }}</p>
+                <p v-if="task.message" class="task-mini__msg">{{ task.message.slice(0, 260) }}</p>
                 <div class="task-mini__actions">
                   <el-button size="small" link @click="markTask(task, 'running')">进行中</el-button>
                   <el-button size="small" link type="success" @click="markTask(task, 'done')">完成</el-button>
@@ -4896,6 +4930,24 @@ onBeforeUnmount(() => {
 
 .task-mini.is-done {
   border-left-color: #10b981;
+}
+
+.task-mini.is-failed {
+  border-left-color: #ef4444;
+}
+
+.task-mini__msg {
+  margin: 2px 0 4px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 84px;
+  overflow-y: auto;
 }
 
 .task-mini__head {

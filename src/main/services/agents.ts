@@ -4,7 +4,7 @@ import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { shell } from 'electron'
 import { log } from '../logger'
-import type { AgentInfo, AgentLaunchResult } from '../../shared/types'
+import type { AgentInfo, AgentLaunchResult, AgentRunInput, AgentRunResult } from '../../shared/types'
 
 /**
  * Agent 管理：检测本机的几个编码 Agent（DeepSeek Harness / Codex / ZCode）
@@ -31,6 +31,10 @@ interface AgentDefinition {
 const HOME = os.homedir()
 const LOCALAPPDATA = process.env.LOCALAPPDATA ?? path.join(HOME, 'AppData', 'Local')
 const APPDATA = process.env.APPDATA ?? path.join(HOME, 'AppData', 'Roaming')
+
+function homeDir(): string {
+  return HOME
+}
 
 const DEFINITIONS: AgentDefinition[] = [
   {
@@ -251,6 +255,106 @@ export async function openAgentDir(target: string): Promise<{ ok: boolean; messa
   } catch (error) {
     return { ok: false, message: (error as Error).message }
   }
+}
+
+/** 各 Agent 的非交互执行参数（一次任务、打印结果、退出） */
+const RUN_ARGS: Record<string, string[]> = {
+  dsh: ['headless'],
+  codex: ['exec'],
+  opencode: ['run'],
+  zcode: ['-p']
+}
+
+/**
+ * 真正调用 Agent CLI 执行任务（非交互：一次性任务，输出文本后退出）
+ * 通过 PowerShell 传参，避免中文 / 空格 / 引号在 cmd 下被拆坏；prompt 用 base64 传输。
+ */
+export function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
+  const startedAt = Date.now()
+  return new Promise((resolve) => {
+    const definition = DEFINITIONS.find((item) => item.id === input.agentId)
+    if (!definition) {
+      resolve({ ok: false, exitCode: null, output: '', error: `未知 Agent：${input.agentId}`, durationMs: 0 })
+      return
+    }
+    const prompt = String(input.prompt ?? '').trim()
+    if (!prompt) {
+      resolve({ ok: false, exitCode: null, output: '', error: '任务是空的', durationMs: 0 })
+      return
+    }
+    const cli = findOnPath(definition.cliNames)
+    const cliPath = cli?.command ?? ''
+    const cliFile = cli?.path ?? ''
+    if (!cliPath) {
+      resolve({
+        ok: false,
+        exitCode: null,
+        output: '',
+        error: `没有找到 ${definition.name} 的命令行：请先安装并把 ${definition.cliNames[0]} 加入 PATH`,
+        durationMs: 0
+      })
+      return
+    }
+    const cwd = String(input.cwd ?? '').trim() || homeDir()
+    if (!fs.existsSync(cwd)) {
+      resolve({ ok: false, exitCode: null, output: '', error: `工作目录不存在：${cwd}`, durationMs: 0 })
+      return
+    }
+    const runArgs = RUN_ARGS[definition.id] ?? ['--help']
+    const promptB64 = Buffer.from(prompt, 'utf8').toString('base64')
+    const argsLiteral = runArgs.map((item) => `'${item.replace(/'/g, "''")}'`).join(',')
+    const script = [
+      '$OutputEncoding = [System.Text.Encoding]::UTF8',
+      '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+      `$prompt = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${promptB64}'))`,
+      `& '${cliFile.replace(/'/g, "''")}' ${runArgs.length ? argsLiteral : ''} $prompt`,
+      'exit $LASTEXITCODE'
+    ].join('; ')
+    const command = `${cliPath} ${runArgs.join(' ')} "<prompt>"`
+    const timeoutMs = Math.max(30000, Math.min(1800000, Number(input.timeoutMs) || 600000))
+    log('info', 'Agent 执行任务', `${definition.name} · cwd=${cwd}`)
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      { cwd, windowsHide: true, env: process.env }
+    )
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      try {
+        child.kill()
+      } catch {
+        /* ignore */
+      }
+    }, timeoutMs)
+    const finish = (exitCode: number | null, extraError?: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const output = (stdout + (stderr ? `\n[stderr] ${stderr}` : '')).trim()
+      const ok = exitCode === 0 && !extraError
+      resolve({
+        ok,
+        exitCode,
+        output: output.slice(-8000),
+        error: extraError || (ok ? undefined : `退出码 ${exitCode ?? '超时'}`),
+        command,
+        durationMs: Date.now() - startedAt
+      })
+    }
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8')
+      if (stdout.length > 200000) stdout = stdout.slice(-120000)
+    })
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8')
+      if (stderr.length > 200000) stderr = stderr.slice(-120000)
+    })
+    child.on('error', (error) => finish(null, error.message))
+    child.on('close', (code) => finish(code))
+  })
 }
 
 export async function launchAgent(id: string): Promise<AgentLaunchResult> {

@@ -17,9 +17,11 @@ import type {
   ModelActionInput,
   AgentInfo,
   AgentLaunchResult,
+  AgentRunResult,
   AgentTask,
   AgentTaskInput,
   AgentTaskStatus,
+  AgentRunInput,
   GameFlow,
   GameComfyRunInput,
   GameComfyRunResult,
@@ -242,8 +244,8 @@ const api: BridgeApi = {
     listTasks: (): Promise<AgentTask[]> => ipcRenderer.invoke(IPC.gameDev.tasks),
     dispatchTask: (input: AgentTaskInput): Promise<AgentTask> =>
       ipcRenderer.invoke(IPC.gameDev.dispatchTask, input),
-    updateTaskStatus: (id: string, status: AgentTaskStatus): Promise<{ ok: boolean }> =>
-      ipcRenderer.invoke(IPC.gameDev.taskStatus, id, status),
+    updateTaskStatus: (id: string, status: AgentTaskStatus, message?: string): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke(IPC.gameDev.taskStatus, id, status, message),
     removeTask: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.gameDev.removeTask, id),
     httpRequest: (input: GameHttpRequestInput): Promise<GameHttpResponse> =>
       ipcRenderer.invoke(IPC.gameDev.httpRequest, input),
@@ -276,7 +278,9 @@ const api: BridgeApi = {
     list: (): Promise<AgentInfo[]> => ipcRenderer.invoke(IPC.agent.list),
     openDir: (target: string): Promise<{ ok: boolean; message?: string }> =>
       ipcRenderer.invoke(IPC.agent.openDir, target),
-    launch: (id: string): Promise<AgentLaunchResult> => ipcRenderer.invoke(IPC.agent.launch, id)
+    launch: (id: string): Promise<AgentLaunchResult> => ipcRenderer.invoke(IPC.agent.launch, id),
+    runTask: (input: AgentRunInput): Promise<AgentRunResult> =>
+      ipcRenderer.invoke(IPC.agent.runTask, input)
   },
   spineWorkbench: {
     status: (): Promise<SpineWorkbenchStatus> => ipcRenderer.invoke(IPC.spineWorkbench.status),

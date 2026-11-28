@@ -62,7 +62,7 @@ import {
   removeMediaMany,
   syncMediaFromHistory
 } from './services/media'
-import { launchAgent, listAgents, openAgentDir } from './services/agents'
+import { launchAgent, listAgents, openAgentDir, runAgent } from './services/agents'
 import { runHttpRequest } from './services/gamedev-http'
 import { runRemoteComfy } from './services/gamedev-comfy'
 import { getLlmConfigView, llmChat, saveLlmConfig } from './services/llm'
@@ -116,6 +116,7 @@ import {
 import type {
   AgentTaskInput,
   AgentTaskStatus,
+  AgentRunInput,
   GameComfyRunInput,
   GameHttpRequestInput,
   GameFileCopyInput,
@@ -425,8 +426,8 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.gameDev.removeFlow, (_event, id: string) => removeGameFlow(id))
   ipcMain.handle(IPC.gameDev.tasks, () => listAgentTasks())
   ipcMain.handle(IPC.gameDev.dispatchTask, (_event, input: AgentTaskInput) => dispatchAgentTask(input))
-  ipcMain.handle(IPC.gameDev.taskStatus, (_event, id: string, status: AgentTaskStatus) =>
-    updateAgentTaskStatus(id, status)
+  ipcMain.handle(IPC.gameDev.taskStatus, (_event, id: string, status: AgentTaskStatus, message?: string) =>
+    updateAgentTaskStatus(id, status, message)
   )
   ipcMain.handle(IPC.gameDev.removeTask, (_event, id: string) => removeAgentTask(id))
   ipcMain.handle(IPC.gameDev.httpRequest, (_event, input: GameHttpRequestInput) =>
@@ -465,6 +466,7 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.agent.list, () => listAgents())
   ipcMain.handle(IPC.agent.openDir, (_event, target: string) => openAgentDir(target))
   ipcMain.handle(IPC.agent.launch, (_event, id: string) => launchAgent(id))
+  ipcMain.handle(IPC.agent.runTask, (_event, input: AgentRunInput) => runAgent(input))
   ipcMain.handle(IPC.spineWorkbench.status, () => spineWorkbenchStatus())
   ipcMain.handle(IPC.spineWorkbench.start, () => spineWorkbenchStart())
   ipcMain.handle(IPC.spineWorkbench.stop, () => spineWorkbenchStop())

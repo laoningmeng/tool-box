@@ -102,6 +102,7 @@ export const IPC = {
   },
   agent: {
     list: 'agent:list',
+    runTask: 'agent:run-task',
     openDir: 'agent:open-dir',
     launch: 'agent:launch'
   },
