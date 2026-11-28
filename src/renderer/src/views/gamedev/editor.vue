@@ -167,6 +167,15 @@ const NODE_DEFS: NodeDef[] = [
     defaults: { model: 'deepseek-chat', system: '', task: '', temperature: 0.7 }
   },
   {
+    type: 'subflow',
+    label: '子流程',
+    color: '#a855f7',
+    desc: '把另一个流程当作当前任务的子任务调用',
+    group: '逻辑',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { subflowId: '', subflowName: '' }
+  },
+  {
     type: 'webhook',
     label: '回调入口',
     color: '#4f46e5',
@@ -332,6 +341,8 @@ const framesResults = ref<Record<string, { count: number; dir: string; files: st
 const framesPreviews = ref<Record<string, string[]>>({})
 const framesLoading = ref(false)
 const batchProgress = ref<Record<string, { done: number; total: number; failed: number }>>({})
+const allFlows = ref<GameFlow[]>([])
+const activeSubflows = ref<string[]>([])
 const webhookStatus = ref<WebhookStatus | null>(null)
 const webhookEvents = ref<WebhookEvent[]>([])
 let unsubscribeWebhook: (() => void) | null = null
@@ -1033,6 +1044,11 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
           (config.files ?? []).map((f) => f.name).slice(0, 2).join('、') ||
           (config.targetDir ? '已设置目标目录' : '（还没选文件）')
       }
+    case 'subflow':
+      return {
+        title: config.subflowName || '未选择子流程',
+        sub: config.subflowId ? '作为子任务调用' : '（从流程库选一个流程）'
+      }
     case 'webhook':
       return {
         title: '回调入口',
@@ -1202,67 +1218,79 @@ async function loadSideData(): Promise<void> {
   window.api.gameDev.ffmpegStatus().then((status) => {
     ffmpegStatus.value = status
   })
-  const [taskList, agentList, workflowList, llmView, mediaList] = await Promise.all([
+  const [taskList, agentList, workflowList, llmView, mediaList, flowList] = await Promise.all([
     window.api.gameDev.listTasks(),
     window.api.agent.list(),
     window.api.comfy.workflows(),
     window.api.llm.config(),
-    window.api.media.list()
+    window.api.media.list(),
+    window.api.gameDev.listFlows()
   ])
   tasks.value = taskList
   agents.value = agentList
   workflows.value = workflowList
   llmConfig.value = llmView
   mediaItems.value = mediaList
+  allFlows.value = flowList
 }
 
 /* ------------------------------ 运行引擎 ------------------------------ */
 
-function edgesFrom(node: GameFlowNode): GameFlowEdge[] {
-  return edges.value.filter((edge) => edge.from === node.id)
+/** 运行上下文：当前执行的流程（子流程调用时切换到子流程的节点 / 连线） */
+interface RunContext {
+  nodes: GameFlowNode[]
+  edges: GameFlowEdge[]
+  flowId: string
+  flowName: string
 }
 
-function incomingEdges(node: GameFlowNode, port?: string): GameFlowEdge[] {
-  return edges.value.filter(
+function edgesFrom(node: GameFlowNode, ctx?: RunContext): GameFlowEdge[] {
+  const list = ctx ? ctx.edges : edges.value
+  return list.filter((edge) => edge.from === node.id)
+}
+
+function incomingEdges(node: GameFlowNode, port?: string, ctx?: RunContext): GameFlowEdge[] {
+  const list = ctx ? ctx.edges : edges.value
+  return list.filter(
     (edge) =>
       edge.to === node.id &&
       (port === undefined || (edge.toPort ?? firstInputPort(node)) === port)
   )
 }
 
-function incomingNodes(node: GameFlowNode, port?: string): GameFlowNode[] {
-  return incomingEdges(node, port)
-    .map((edge) => nodes.value.find((item) => item.id === edge.from))
+function incomingNodes(node: GameFlowNode, port?: string, ctx?: RunContext): GameFlowNode[] {
+  const list = ctx ? ctx.nodes : nodes.value
+  return incomingEdges(node, port, ctx)
+    .map((edge) => list.find((item) => item.id === edge.from))
     .filter((item): item is GameFlowNode => Boolean(item))
 }
 
 /** 批量处理节点：取「处理组件」输入口的上游节点 */
-function processorNode(node: GameFlowNode): GameFlowNode | null {
-  const fromPort = incomingNodes(node, 'processor')[0]
+function processorNode(node: GameFlowNode, ctx?: RunContext): GameFlowNode | null {
+  const fromPort = incomingNodes(node, 'processor', ctx)[0]
   if (fromPort) return fromPort
-  // 兼容旧流程：没有 toPort 时，若唯一上游是 ComfyUI 节点也当作处理器
-  const comfy = incomingNodes(node).find((item) => item.type === 'comfy')
+  const comfy = incomingNodes(node, undefined, ctx).find((item) => item.type === 'comfy')
   return comfy ?? null
 }
 
 /** 批量处理节点：取「帧序列」输入口的上游抽帧节点 */
-function framesSourceNode(node: GameFlowNode): GameFlowNode | null {
-  const direct = incomingNodes(node, 'frames')[0]
+function framesSourceNode(node: GameFlowNode, ctx?: RunContext): GameFlowNode | null {
+  const direct = incomingNodes(node, 'frames', ctx)[0]
   if (direct) return direct
-  return incomingNodes(node).find((item) => item.type === 'frames') ?? null
+  return incomingNodes(node, undefined, ctx).find((item) => item.type === 'frames') ?? null
 }
 
 /** 能作为 ComfyUI 图片入参的上游节点（图片 / 文件上传） */
-function imageInputNodes(node: GameFlowNode): GameFlowNode[] {
-  return incomingNodes(node).filter(
+function imageInputNodes(node: GameFlowNode, ctx?: RunContext): GameFlowNode[] {
+  return incomingNodes(node, undefined, ctx).filter(
     (item) => item.type === 'image' || item.type === 'upload' || item.type === 'imagesave'
   )
 }
 
 /** 收集上游连线节点提供的参考图，上传到 ComfyUI input，返回文件名列表 */
-async function collectUpstreamImages(node: GameFlowNode): Promise<string[]> {
+async function collectUpstreamImages(node: GameFlowNode, ctx?: RunContext): Promise<string[]> {
   const names: string[] = []
-  const sources = incomingNodes(node)
+  const sources = incomingNodes(node, undefined, ctx)
   if (!sources.length) return names
   for (const source of sources) {
     if (source.type === 'image') {
@@ -1569,8 +1597,8 @@ function closeFramesPreview(): void {
 }
 
 /** 批量处理节点的上游帧来源：优先用上游抽帧节点本次运行的帧，否则读它的输出目录 */
-async function batchInputFrames(node: GameFlowNode): Promise<Array<{ path: string; name: string }>> {
-  const framesNode = framesSourceNode(node)
+async function batchInputFrames(node: GameFlowNode, ctx?: RunContext): Promise<Array<{ path: string; name: string }>> {
+  const framesNode = framesSourceNode(node, ctx)
   if (framesNode) {
     const result = framesResults.value[framesNode.id]
     if (result?.files.length) {
@@ -1584,7 +1612,7 @@ async function batchInputFrames(node: GameFlowNode): Promise<Array<{ path: strin
       if (listed.length) return listed.map((file) => ({ path: file.path, name: file.name }))
     }
   }
-  const saveNode = incomingNodes(node).find((item) => item.type === 'imagesave')
+  const saveNode = incomingNodes(node, undefined, ctx).find((item) => item.type === 'imagesave')
   if (saveNode) {
     const saved = imageSaveResults.value[saveNode.id]
     if (saved?.paths.length) {
@@ -1603,9 +1631,9 @@ async function batchInputFrames(node: GameFlowNode): Promise<Array<{ path: strin
   return []
 }
 
-async function runBatchComfyNode(node: GameFlowNode): Promise<void> {
+async function runBatchComfyNode(node: GameFlowNode, ctx?: RunContext): Promise<void> {
   const cfg = node.config
-  const processor = processorNode(node)
+  const processor = processorNode(node, ctx)
   const workflowId = processor?.config.workflowId || cfg.workflowId || ''
   const workflowName = processor?.config.workflowName || cfg.workflowName || workflowId
   if (!processor) {
@@ -1620,7 +1648,7 @@ async function runBatchComfyNode(node: GameFlowNode): Promise<void> {
     runLog.value.push('  ! 批量处理暂只支持本地 ComfyUI（处理组件为远程模式）')
   }
   runLog.value.push(`  · 处理器：ComfyUI 节点「${processor.title}」→ 工作流「${workflowName}」`)
-  const frames = await batchInputFrames(node)
+  const frames = await batchInputFrames(node, ctx)
   if (!frames.length) {
     runLog.value.push('  ✗ 批量处理：没有输入图片序列（把「抽帧」节点连到本节点的「帧序列」输入口，或填图片目录）')
     return
@@ -1790,9 +1818,9 @@ async function saveVideoAs(node?: GameFlowNode): Promise<void> {
 }
 
 /** 汇总上游节点的图片：图片加载 / 抽帧 / 批量处理 / 图片保存 */
-async function collectUpstreamImageData(node: GameFlowNode): Promise<Array<{ name: string; dataUrl: string }>> {
+async function collectUpstreamImageData(node: GameFlowNode, ctx?: RunContext): Promise<Array<{ name: string; dataUrl: string }>> {
   const images: Array<{ name: string; dataUrl: string }> = []
-  for (const source of incomingNodes(node)) {
+  for (const source of incomingNodes(node, undefined, ctx)) {
     if (source.type === 'image') {
       const kind = source.config.imageKind ?? 'media'
       const ref = source.config.imageRef ?? ''
@@ -1859,8 +1887,8 @@ function syncImageSavePreviews(nodeId: string): void {
   })()
 }
 
-async function runImageSaveNode(node: GameFlowNode): Promise<void> {
-  const images = await collectUpstreamImageData(node)
+async function runImageSaveNode(node: GameFlowNode, ctx?: RunContext): Promise<void> {
+  const images = await collectUpstreamImageData(node, ctx)
   if (!images.length) {
     runLog.value.push('  ✗ 图片保存：没有上游图片（连图片加载 / 抽帧 / 批量处理 / 图片保存节点）')
     return
@@ -2053,7 +2081,7 @@ async function runUploadNode(node: GameFlowNode): Promise<void> {
   for (const error of result.errors.slice(0, 3)) runLog.value.push(`  ! ${error}`)
 }
 
-async function runComfyNode(node: GameFlowNode): Promise<void> {
+async function runComfyNode(node: GameFlowNode, ctx?: RunContext): Promise<void> {
   const workflowId = node.config.workflowId ?? ''
   if (!workflowId) {
     runLog.value.push('  ✗ ComfyUI：还没选工作流')
@@ -2062,7 +2090,7 @@ async function runComfyNode(node: GameFlowNode): Promise<void> {
   const prompt = node.config.task || ''
   if (node.config.mode === 'remote') {
     const baseUrl = node.config.baseUrl || ''
-    if (node.config.useUpstreamImages !== false && incomingNodes(node).length) {
+    if (node.config.useUpstreamImages !== false && incomingNodes(node, undefined, ctx).length) {
       runLog.value.push('  ! 远程模式暂不支持上传上游参考图，仅传提示词')
     }
     runLog.value.push(`  → 远程 ComfyUI：${baseUrl} · 流程 ${node.config.workflowName || workflowId}`)
@@ -2073,8 +2101,8 @@ async function runComfyNode(node: GameFlowNode): Promise<void> {
   runLog.value.push(`  → 本地 ComfyUI：流程 ${node.config.workflowName || workflowId}`)
   try {
     let images: string[] = []
-    if (node.config.useUpstreamImages !== false && incomingNodes(node).length) {
-      images = await collectUpstreamImages(node)
+    if (node.config.useUpstreamImages !== false && incomingNodes(node, undefined, ctx).length) {
+      images = await collectUpstreamImages(node, ctx)
       runLog.value.push(`  · 入参参考图：${images.length} 张`)
     }
     const { jobId } = await window.api.comfy.run({
@@ -2101,7 +2129,61 @@ async function runComfyNode(node: GameFlowNode): Promise<void> {
   }
 }
 
-async function runNode(node: GameFlowNode, depth: number): Promise<void> {
+/** 把另一个流程作为子任务执行 */
+async function runSubflowNode(node: GameFlowNode, depth: number, ctx?: RunContext): Promise<void> {
+  const subflowId = (node.config.subflowId ?? '').trim()
+  if (!subflowId) {
+    runLog.value.push('  ✗ 子流程：还没有选择要调用的流程')
+    return
+  }
+  if (subflowId === (ctx ? ctx.flowId : flowId.value)) {
+    runLog.value.push('  ✗ 子流程：不能调用自己（会死循环）')
+    return
+  }
+  if (activeSubflows.value.includes(subflowId)) {
+    runLog.value.push('  ✗ 子流程：检测到循环调用，已跳过')
+    return
+  }
+  if (depth > 40) {
+    runLog.value.push('  ⚠ 子流程嵌套太深，停止执行')
+    return
+  }
+  const list = await window.api.gameDev.listFlows()
+  const flow = list.find((item) => item.id === subflowId)
+  if (!flow) {
+    runLog.value.push(`  ✗ 子流程不存在：${node.config.subflowName || subflowId}`)
+    return
+  }
+  activeSubflows.value = [...activeSubflows.value, subflowId]
+  runningNodeId.value = node.id
+  runLog.value.push(`  ▶ 子流程「${flow.name}」开始（${flow.nodes.length} 节点）`)
+  try {
+    const subCtx: RunContext = {
+      nodes: flow.nodes.map((item) => ({ ...item, config: { ...item.config } })),
+      edges: flow.edges.map((item) => ({ ...item })),
+      flowId: flow.id,
+      flowName: flow.name
+    }
+    const entry =
+      subCtx.nodes.find((item) => item.type === 'start') ??
+      subCtx.nodes.find((item) => item.type === 'webhook') ??
+      subCtx.nodes.find(
+        (item) => !subCtx.edges.some((edge) => edge.to === item.id)
+      ) ??
+      subCtx.nodes[0]
+    if (!entry) {
+      runLog.value.push('  ✗ 子流程是空的，没有可执行的节点')
+      return
+    }
+    await runNode(entry, depth + 1, subCtx)
+    runLog.value.push(`  ✓ 子流程「${flow.name}」结束`)
+  } finally {
+    activeSubflows.value = activeSubflows.value.filter((item) => item !== subflowId)
+    runningNodeId.value = node.id
+  }
+}
+
+async function runNode(node: GameFlowNode, depth: number, ctx?: RunContext): Promise<void> {
   if (depth > 60) {
     runLog.value.push('  ⚠ 流程太深，停止执行')
     return
@@ -2130,15 +2212,18 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       await runFramesNode(node)
       break
     case 'batchcomfy':
-      await runBatchComfyNode(node)
+      await runBatchComfyNode(node, ctx)
       break
     case 'webhook':
       runLog.value.push(
         `  · 回调入口：token ${node.config.webhookToken || '（无）'}（Webhook 地址见节点配置）`
       )
       break
+    case 'subflow':
+      await runSubflowNode(node, depth, ctx)
+      break
     case 'imagesave':
-      await runImageSaveNode(node)
+      await runImageSaveNode(node, ctx)
       break
     case 'video': {
       runLog.value.push(
@@ -2155,7 +2240,7 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       break
     }
     case 'comfy':
-      await runComfyNode(node)
+      await runComfyNode(node, ctx)
       break
     case 'llm':
       await runLlmNode(node)
@@ -2179,13 +2264,14 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       break
   }
 
-  const outputs = edgesFrom(node)
+  const ctxNodes = ctx ? ctx.nodes : nodes.value
+  const outputs = edgesFrom(node, ctx)
   if (node.type === 'condition') {
     const branch = node.config.simulatedBranch ?? 'true'
     const next = outputs.filter((edge) => (edge.fromPort ?? 'out') === branch)
     for (const edge of next) {
-      const target = nodes.value.find((item) => item.id === edge.to)
-      if (target) await runNode(target, depth + 1)
+      const target = ctxNodes.find((item) => item.id === edge.to)
+      if (target) await runNode(target, depth + 1, ctx)
     }
     return
   }
@@ -2196,30 +2282,31 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
     for (let index = 0; index < times; index += 1) {
       runLog.value.push(`  ↻ 第 ${index + 1}/${times} 轮`)
       for (const edge of body) {
-        const target = nodes.value.find((item) => item.id === edge.to)
-        if (target) await runNode(target, depth + 1)
+        const target = ctxNodes.find((item) => item.id === edge.to)
+        if (target) await runNode(target, depth + 1, ctx)
       }
     }
     for (const edge of after) {
-      const target = nodes.value.find((item) => item.id === edge.to)
-      if (target) await runNode(target, depth + 1)
+      const target = ctxNodes.find((item) => item.id === edge.to)
+      if (target) await runNode(target, depth + 1, ctx)
     }
     return
   }
   for (const edge of outputs) {
-    const target = nodes.value.find((item) => item.id === edge.to)
-    if (target) await runNode(target, depth + 1)
+    const target = ctxNodes.find((item) => item.id === edge.to)
+    if (target) await runNode(target, depth + 1, ctx)
   }
 }
 
-async function runFlow(initialLog = ''): Promise<void> {
+async function runFlow(initialLog: string | Event = ''): Promise<void> {
+  const hint = typeof initialLog === 'string' ? initialLog : ''
   if (!nodes.value.length) {
     ElMessage.warning('先加几个节点')
     return
   }
   running.value = true
   runningNodeId.value = ''
-  runLog.value = initialLog ? [initialLog] : []
+  runLog.value = hint ? [hint] : []
   try {
     if (dirty.value) {
       const saved = await save()
@@ -2446,7 +2533,7 @@ onBeforeUnmount(() => {
         <el-button :icon="Clock" @click="openHistory">历史版本</el-button>
         <el-button :icon="MagicStick" @click="autoLayout">自动整理</el-button>
         <el-button :loading="saving" @click="save">保存</el-button>
-        <el-button type="primary" :icon="VideoPlay" :loading="running" @click="runFlow">运行流程</el-button>
+        <el-button type="primary" :icon="VideoPlay" :loading="running" @click="runFlow()">运行流程</el-button>
         <el-button :icon="FullScreen" @click="toggleImmersive">全屏</el-button>
       </div>
     </header>
@@ -2455,7 +2542,7 @@ onBeforeUnmount(() => {
       <span class="immersive-bar__name">{{ flowName }}</span>
       <el-button size="small" :icon="MagicStick" @click="autoLayout">自动整理</el-button>
       <el-button size="small" :loading="saving" @click="save">保存</el-button>
-      <el-button size="small" type="primary" :icon="VideoPlay" :loading="running" @click="runFlow">运行流程</el-button>
+      <el-button size="small" type="primary" :icon="VideoPlay" :loading="running" @click="runFlow()">运行流程</el-button>
       <el-button size="small" :icon="FullScreen" @click="toggleImmersive">退出全屏（Esc）</el-button>
     </div>
 
@@ -3297,6 +3384,42 @@ onBeforeUnmount(() => {
                     </el-button>
                     <span class="text-muted">保存在本机（safeStorage 加密）</span>
                   </div>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'subflow'">
+                  <el-form-item label="调用子流程">
+                    <el-select
+                      :model-value="selectedNode.config.subflowId || ''"
+                      placeholder="选择流程库里的流程"
+                      filterable
+                      @update:model-value="
+                        (value: string) => {
+                          selectedNode!.config.subflowId = value
+                          selectedNode!.config.subflowName =
+                            allFlows.find((item) => item.id === value)?.name ?? ''
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-option
+                        v-for="flow in allFlows.filter((item) => item.id !== flowId)"
+                        :key="flow.id"
+                        :label="`${flow.name}（${flow.nodes.length} 节点 / ${flow.edges.length} 连线）`"
+                        :value="flow.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="当前子流程">
+                    <span class="text-muted">
+                      {{ selectedNode.config.subflowName || '未选择' }}
+                      <template v-if="selectedNode.config.subflowId">· 运行到此节点时会完整执行它的流程</template>
+                    </span>
+                  </el-form-item>
+                  <el-button size="small" @click="loadSideData">刷新流程列表</el-button>
+                  <p class="agent-hint">
+                    子流程和主流程共享运行日志、当前节点高亮；子流程结果（抽帧 / 图片 / 批量处理产物）会写进同一份运行时结果，
+                    子流程结束后继续走本节点的连线。禁止调用自己或形成循环引用。
+                  </p>
                 </template>
 
                 <template v-else-if="selectedNode.type === 'webhook'">

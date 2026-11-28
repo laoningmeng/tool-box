@@ -101,7 +101,9 @@ function normalizeFlow(flow: GameFlow): GameFlow {
         imageSaveDir: String(node.config?.imageSaveDir ?? '').slice(0, 1000),
         imageSavePrefix: String(node.config?.imageSavePrefix ?? 'img').slice(0, 60),
         webhookToken: String(node.config?.webhookToken ?? '').slice(0, 80),
-        webhookAutoRun: node.config?.webhookAutoRun !== false
+        webhookAutoRun: node.config?.webhookAutoRun !== false,
+        subflowId: String(node.config?.subflowId ?? '').slice(0, 120),
+        subflowName: String(node.config?.subflowName ?? '').slice(0, 120)
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

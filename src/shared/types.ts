@@ -292,6 +292,7 @@ export type GameFlowNodeType =
   | 'frames'
   | 'batchcomfy'
   | 'webhook'
+  | 'subflow'
   | 'delay'
   | 'end'
 
@@ -374,6 +375,9 @@ export interface GameFlowNodeConfig {
   /** webhook：回调 token / 收到调用后是否自动运行流程 */
   webhookToken?: string
   webhookAutoRun?: boolean
+  /** subflow：被调用的子流程 id / 名称 */
+  subflowId?: string
+  subflowName?: string
 }
 
 export interface GameFlowNode {
