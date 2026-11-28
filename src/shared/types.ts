@@ -287,6 +287,7 @@ export type GameFlowNodeType =
   | 'llm'
   | 'image'
   | 'upload'
+  | 'video'
   | 'delay'
   | 'end'
 
@@ -335,6 +336,10 @@ export interface GameFlowNodeConfig {
   targetDir?: string
   /** comfy：是否把上游连线的图片/文件节点作为参考图入参 */
   useUpstreamImages?: boolean
+  /** video：来源类型 / 引用（媒体库 id、本地路径、远程 URL）/ 显示名 */
+  videoKind?: 'media' | 'file' | 'url'
+  videoRef?: string
+  videoName?: string
 }
 
 export interface GameFlowNode {
@@ -432,6 +437,41 @@ export interface GameFileCopyResult {
   error?: string
 }
 
+export interface GameVideoPickResult {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  name?: string
+  dataUrl?: string
+  bytes?: number
+  error?: string
+}
+
+export interface GameVideoResolveInput {
+  kind: 'media' | 'file' | 'url'
+  ref: string
+}
+
+export interface GameVideoResolveResult {
+  ok: boolean
+  name?: string
+  dataUrl?: string
+  bytes?: number
+  error?: string
+}
+
+export interface GameVideoSaveInput {
+  dataUrl: string
+  suggestedName?: string
+}
+
+export interface GameVideoSaveResult {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  error?: string
+}
+
 export interface GameImagePickResult {
   ok: boolean
   canceled?: boolean
@@ -493,6 +533,9 @@ export interface GameDevApi {
   saveImage(input: GameImageSaveInput): Promise<GameImageSaveResult>
   pickFiles(): Promise<GameFilePickResult>
   copyFiles(input: GameFileCopyInput): Promise<GameFileCopyResult>
+  pickVideo(): Promise<GameVideoPickResult>
+  resolveVideo(input: GameVideoResolveInput): Promise<GameVideoResolveResult>
+  saveVideo(input: GameVideoSaveInput): Promise<GameVideoSaveResult>
 }
 
 /** Agent 管理：本机编码 Agent 的检测结果 */

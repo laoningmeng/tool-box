@@ -31,6 +31,11 @@ import type {
   GameFilePickResult,
   GameFileCopyInput,
   GameFileCopyResult,
+  GameVideoPickResult,
+  GameVideoResolveInput,
+  GameVideoResolveResult,
+  GameVideoSaveInput,
+  GameVideoSaveResult,
   GameHttpRequestInput,
   LlmChatInput,
   LlmChatResult,
@@ -226,7 +231,12 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.gameDev.saveImage, input),
     pickFiles: (): Promise<GameFilePickResult> => ipcRenderer.invoke(IPC.gameDev.pickFiles),
     copyFiles: (input: GameFileCopyInput): Promise<GameFileCopyResult> =>
-      ipcRenderer.invoke(IPC.gameDev.copyFiles, input)
+      ipcRenderer.invoke(IPC.gameDev.copyFiles, input),
+    pickVideo: (): Promise<GameVideoPickResult> => ipcRenderer.invoke(IPC.gameDev.pickVideo),
+    resolveVideo: (input: GameVideoResolveInput): Promise<GameVideoResolveResult> =>
+      ipcRenderer.invoke(IPC.gameDev.resolveVideo, input),
+    saveVideo: (input: GameVideoSaveInput): Promise<GameVideoSaveResult> =>
+      ipcRenderer.invoke(IPC.gameDev.saveVideo, input)
   },
   agent: {
     list: (): Promise<AgentInfo[]> => ipcRenderer.invoke(IPC.agent.list),

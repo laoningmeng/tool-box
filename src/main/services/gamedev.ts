@@ -58,7 +58,12 @@ function normalizeFlow(flow: GameFlow): GameFlow {
           }))
           .filter((file) => file.path),
         targetDir: String(node.config?.targetDir ?? '').slice(0, 1000),
-        useUpstreamImages: node.config?.useUpstreamImages !== false
+        useUpstreamImages: node.config?.useUpstreamImages !== false,
+        videoKind: (node.config?.videoKind === 'file' || node.config?.videoKind === 'url'
+          ? node.config.videoKind
+          : 'media') as 'media' | 'file' | 'url',
+        videoRef: String(node.config?.videoRef ?? '').slice(0, 1000),
+        videoName: String(node.config?.videoName ?? '').slice(0, 200)
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

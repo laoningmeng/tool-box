@@ -164,6 +164,15 @@ const NODE_DEFS: NodeDef[] = [
     defaults: { files: [], targetDir: '' }
   },
   {
+    type: 'video',
+    label: '视频',
+    color: '#e11d48',
+    desc: '选视频预览 / 保存（媒体库 / 本地 / URL）',
+    group: '工具',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { videoKind: 'media', videoRef: '', videoName: '' }
+  },
+  {
     type: 'delay',
     label: '延时等待',
     color: '#64748b',
@@ -224,6 +233,8 @@ const editorColumns = computed(
 const workflows = ref<ComfyWorkflow[]>([])
 const mediaItems = ref<MediaItem[]>([])
 const imagePreviews = ref<Record<string, { dataUrl: string; name: string }>>({})
+const videoPreviews = ref<Record<string, { dataUrl: string; name: string }>>({})
+const videoLoading = ref(false)
 const imageLoading = ref(false)
 const llmConfig = ref<LlmConfigView | null>(null)
 const keyDialogVisible = ref(false)
@@ -683,6 +694,16 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
         title: `${(config.files ?? []).length} 个文件`,
         sub: config.targetDir || (config.files ?? []).map((f) => f.name).slice(0, 2).join('、') || '（还没选文件）'
       }
+    case 'video':
+      return {
+        title: node.config.videoName || '未选择视频',
+        sub:
+          node.config.videoKind === 'media'
+            ? '媒体库'
+            : node.config.videoKind === 'file'
+              ? node.config.videoRef || '本地视频'
+              : node.config.videoRef || '远程 URL'
+      }
     case 'image':
       return {
         title: node.config.imageName || '未选择图片',
@@ -758,6 +779,7 @@ async function loadFlow(): Promise<void> {
   edges.value = flow.edges.map((edge) => ({ ...edge }))
   for (const node of nodes.value) {
     if (node.type === 'image' && node.config.imageRef) void loadImagePreview(node)
+    if (node.type === 'video' && node.config.videoRef) void loadVideoPreview(node)
   }
   dirty.value = false
   if (nodes.value.length) requestAnimationFrame(() => fitView())
@@ -935,6 +957,76 @@ async function loadImagePreview(node: GameFlowNode): Promise<void> {
   } finally {
     imageLoading.value = false
   }
+}
+
+async function loadVideoPreview(node: GameFlowNode): Promise<void> {
+  const kind = node.config.videoKind ?? 'media'
+  const ref = node.config.videoRef ?? ''
+  if (!ref) {
+    ElMessage.warning('先选择视频')
+    return
+  }
+  videoLoading.value = true
+  try {
+    const result = await window.api.gameDev.resolveVideo({ kind, ref })
+    if (!result.ok || !result.dataUrl) {
+      ElMessage.error(result.error || '预览失败')
+      return
+    }
+    videoPreviews.value = {
+      ...videoPreviews.value,
+      [node.id]: { dataUrl: result.dataUrl, name: result.name || node.config.videoName || 'video.mp4' }
+    }
+    if (result.name && !node.config.videoName) node.config.videoName = result.name
+  } finally {
+    videoLoading.value = false
+  }
+}
+
+async function pickVideoFile(): Promise<void> {
+  const node = selectedNode.value
+  if (!node) return
+  const result = await window.api.gameDev.pickVideo()
+  if (!result.ok) {
+    if (result.error) ElMessage.error(result.error)
+    return
+  }
+  node.config.videoKind = 'file'
+  node.config.videoRef = result.path ?? ''
+  node.config.videoName = result.name ?? ''
+  if (result.dataUrl) {
+    videoPreviews.value = {
+      ...videoPreviews.value,
+      [node.id]: { dataUrl: result.dataUrl, name: result.name ?? 'video.mp4' }
+    }
+  }
+  markDirty()
+}
+
+function selectMediaVideo(node: GameFlowNode, mediaId: string): void {
+  const item = mediaItems.value.find((entry) => entry.id === mediaId)
+  node.config.videoKind = 'media'
+  node.config.videoRef = mediaId
+  node.config.videoName = item?.filename ?? ''
+  markDirty()
+  void loadVideoPreview(node)
+}
+
+async function saveVideoNode(): Promise<void> {
+  const node = selectedNode.value
+  if (!node) return
+  if (!videoPreviews.value[node.id]) await loadVideoPreview(node)
+  const preview = videoPreviews.value[node.id]
+  if (!preview) {
+    ElMessage.warning('还没有可保存的视频')
+    return
+  }
+  const result = await window.api.gameDev.saveVideo({
+    dataUrl: preview.dataUrl,
+    suggestedName: preview.name || node.config.videoName || 'video.mp4'
+  })
+  if (result.ok) ElMessage.success(`已保存：${result.path}`)
+  else if (!result.canceled) ElMessage.error(result.error || '保存失败')
 }
 
 async function pickUploadFiles(node: GameFlowNode): Promise<void> {
@@ -1144,6 +1236,11 @@ async function runNode(node: GameFlowNode, depth: number): Promise<void> {
       break
     case 'upload':
       await runUploadNode(node)
+      break
+    case 'video':
+      runLog.value.push(
+        `  · 视频节点：${node.config.videoName || node.config.videoRef || '（未选择）'}（可在右侧预览 / 保存）`
+      )
       break
     case 'comfy':
       await runComfyNode(node)
@@ -1794,6 +1891,70 @@ onBeforeUnmount(() => {
                       @input="markDirty"
                     />
                   </el-form-item>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'video'">
+                  <el-form-item label="视频来源">
+                    <el-radio-group
+                      :model-value="selectedNode.config.videoKind || 'media'"
+                      @update:model-value="
+                        (value: string | number | boolean | undefined) => {
+                          selectedNode!.config.videoKind = value === 'file' ? 'file' : value === 'url' ? 'url' : 'media'
+                          selectedNode!.config.videoRef = ''
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-radio-button label="media">媒体库</el-radio-button>
+                      <el-radio-button label="file">本地文件</el-radio-button>
+                      <el-radio-button label="url">远程 URL</el-radio-button>
+                    </el-radio-group>
+                  </el-form-item>
+
+                  <el-form-item v-if="selectedNode.config.videoKind === 'media'" label="选择媒体库视频">
+                    <el-select
+                      :model-value="selectedNode.config.videoRef || ''"
+                      placeholder="选择视频"
+                      filterable
+                      @update:model-value="(value: string) => selectMediaVideo(selectedNode!, value)"
+                    >
+                      <el-option
+                        v-for="item in mediaItems.filter((entry) => entry.type === 'video')"
+                        :key="item.id"
+                        :label="item.filename"
+                        :value="item.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+
+                  <el-form-item v-else-if="selectedNode.config.videoKind === 'file'" label="本地视频">
+                    <div class="image-file-row">
+                      <el-button size="small" :loading="videoLoading" @click="pickVideoFile">选择视频…</el-button>
+                      <span class="mono image-file-name">{{ selectedNode.config.videoRef || '未选择' }}</span>
+                    </div>
+                  </el-form-item>
+
+                  <el-form-item v-else label="远程视频 URL">
+                    <el-input
+                      v-model="selectedNode.config.videoRef"
+                      placeholder="https://.../video.mp4"
+                      @input="markDirty"
+                    />
+                    <el-button size="small" style="margin-top: 6px" :loading="videoLoading" @click="loadVideoPreview(selectedNode)">
+                      加载预览
+                    </el-button>
+                  </el-form-item>
+
+                  <div v-if="videoPreviews[selectedNode.id]" class="image-preview-block">
+                    <video :src="videoPreviews[selectedNode.id].dataUrl" controls preload="metadata" />
+                    <div class="image-preview-actions">
+                      <span class="text-muted mono">{{ videoPreviews[selectedNode.id].name }}</span>
+                      <el-button size="small" type="primary" plain @click="saveVideoNode">保存视频</el-button>
+                    </div>
+                  </div>
+                  <p v-else class="agent-hint">
+                    选好视频后点「加载预览」；预览出来后可保存到本地（保存对话框自选路径，常见 mp4/webm/gif 均可）。
+                  </p>
                 </template>
 
                 <template v-else-if="selectedNode.type === 'upload'">
@@ -2619,6 +2780,13 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
+}
+
+.image-preview-block video {
+  width: 100%;
+  max-height: 240px;
+  border-radius: var(--radius-sm);
+  background: #000;
 }
 
 .image-preview-block img {

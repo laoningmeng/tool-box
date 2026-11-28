@@ -81,7 +81,10 @@ export const IPC = {
     resolveImage: 'game-dev:resolve-image',
     saveImage: 'game-dev:save-image',
     pickFiles: 'game-dev:pick-files',
-    copyFiles: 'game-dev:copy-files'
+    copyFiles: 'game-dev:copy-files',
+    pickVideo: 'game-dev:pick-video',
+    resolveVideo: 'game-dev:resolve-video',
+    saveVideo: 'game-dev:save-video'
   },
   agent: {
     list: 'agent:list',

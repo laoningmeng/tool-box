@@ -68,6 +68,7 @@ import { runRemoteComfy } from './services/gamedev-comfy'
 import { getLlmConfigView, llmChat, saveLlmConfig } from './services/llm'
 import { pickImage, resolveImage, saveImage } from './services/gamedev-images'
 import { copyFiles, pickFiles } from './services/gamedev-files'
+import { pickVideo, resolveVideo, saveVideo } from './services/gamedev-videos'
 import {
   dispatchAgentTask,
   listAgentTasks,
@@ -109,6 +110,8 @@ import type {
   GameComfyRunInput,
   GameHttpRequestInput,
   GameFileCopyInput,
+  GameVideoResolveInput,
+  GameVideoSaveInput,
   GameImageResolveInput,
   GameImageSaveInput,
   LlmChatInput,
@@ -419,6 +422,15 @@ export function registerIpc(): void {
     pickFiles(BrowserWindow.fromWebContents(event.sender))
   )
   ipcMain.handle(IPC.gameDev.copyFiles, (_event, input: GameFileCopyInput) => copyFiles(input))
+  ipcMain.handle(IPC.gameDev.pickVideo, (event) =>
+    pickVideo(BrowserWindow.fromWebContents(event.sender))
+  )
+  ipcMain.handle(IPC.gameDev.resolveVideo, (_event, input: GameVideoResolveInput) =>
+    resolveVideo(input)
+  )
+  ipcMain.handle(IPC.gameDev.saveVideo, (event, input: GameVideoSaveInput) =>
+    saveVideo(BrowserWindow.fromWebContents(event.sender), input)
+  )
   ipcMain.handle(IPC.agent.list, () => listAgents())
   ipcMain.handle(IPC.agent.openDir, (_event, target: string) => openAgentDir(target))
   ipcMain.handle(IPC.agent.launch, (_event, id: string) => launchAgent(id))
