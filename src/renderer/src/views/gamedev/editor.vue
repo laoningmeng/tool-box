@@ -39,6 +39,8 @@ interface NodeDef {
   desc: string
   group: string
   outputs: Array<{ port: string; label: string }>
+  /** 输入口（不填则只有一个默认入口 in） */
+  inputs?: Array<{ port: string; label: string }>
   /** 新建节点时的默认配置 */
   defaults?: Partial<GameFlowNode['config']>
 }
@@ -133,8 +135,12 @@ const NODE_DEFS: NodeDef[] = [
     type: 'batchcomfy',
     label: '批量处理',
     color: '#0d9488',
-    desc: '对抽帧图片序列批量跑 ComfyUI 工作流（去背景 / 拆分等）',
+    desc: '逐个处理图片序列：接「抽帧」+ 接「ComfyUI」节点作为处理器',
     group: '集成',
+    inputs: [
+      { port: 'frames', label: '帧序列' },
+      { port: 'processor', label: '处理组件' }
+    ],
     outputs: [{ port: 'out', label: '下一步' }],
     defaults: {
       workflowId: '',
@@ -640,8 +646,25 @@ function outputPortX(node: GameFlowNode): number {
   return node.x + nodeWidth(node)
 }
 
-function inputPortY(node: GameFlowNode): number {
-  return node.y + nodeHeight(node) / 2
+function inputDefs(node: GameFlowNode): Array<{ port: string; label: string }> {
+  return typeDef(node.type).inputs ?? [{ port: 'in', label: '输入' }]
+}
+
+function inputPortY(node: GameFlowNode, port?: string): number {
+  const inputs = inputDefs(node)
+  const index = Math.max(
+    0,
+    inputs.findIndex((item) => item.port === (port ?? inputs[0].port))
+  )
+  const height = nodeHeight(node)
+  if (inputs.length <= 1) return node.y + height / 2
+  const top = node.y + height * 0.32
+  const gap = height * 0.36
+  return top + index * gap
+}
+
+function firstInputPort(node: GameFlowNode): string {
+  return inputDefs(node)[0]?.port ?? 'in'
 }
 
 /* ------------------------------ 拖拽节点 ------------------------------ */
@@ -722,20 +745,30 @@ function startConnect(event: PointerEvent, node: GameFlowNode, port: string): vo
   connecting.value = { from: node.id, fromPort: port, x: world.x, y: world.y }
 }
 
-function finishConnect(event: PointerEvent, target: GameFlowNode): void {
+function finishConnect(event: PointerEvent, target: GameFlowNode, toPort?: string): void {
   event.stopPropagation()
   const from = connecting.value
   connecting.value = null
   if (!from || from.from === target.id) return
   const fromPort = from.fromPort || 'out'
-  if (edges.value.some((edge) => edge.from === from.from && edge.to === target.id && (edge.fromPort ?? 'out') === fromPort)) {
+  const port = toPort || firstInputPort(target)
+  if (
+    edges.value.some(
+      (edge) =>
+        edge.from === from.from &&
+        edge.to === target.id &&
+        (edge.fromPort ?? 'out') === fromPort &&
+        (edge.toPort ?? firstInputPort(target)) === port
+    )
+  ) {
     return
   }
   edges.value.push({
     id: `edge_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 4)}`,
     from: from.from,
     to: target.id,
-    fromPort
+    fromPort,
+    toPort: port
   })
   markDirty()
 }
@@ -771,7 +804,7 @@ const edgePaths = computed(() => {
       const x1 = outputPortX(from) - box.x
       const y1 = outputPortY(from, edge.fromPort ?? 'out') - box.y
       const x2 = to.x - box.x
-      const y2 = inputPortY(to) - box.y
+      const y2 = inputPortY(to, edge.toPort) - box.y
       const dx = Math.max(40, Math.abs(x2 - x1) * 0.5)
       return { id: edge.id, d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}` }
     })
@@ -968,11 +1001,34 @@ function edgesFrom(node: GameFlowNode): GameFlowEdge[] {
   return edges.value.filter((edge) => edge.from === node.id)
 }
 
-function incomingNodes(node: GameFlowNode): GameFlowNode[] {
-  return edges.value
-    .filter((edge) => edge.to === node.id)
+function incomingEdges(node: GameFlowNode, port?: string): GameFlowEdge[] {
+  return edges.value.filter(
+    (edge) =>
+      edge.to === node.id &&
+      (port === undefined || (edge.toPort ?? firstInputPort(node)) === port)
+  )
+}
+
+function incomingNodes(node: GameFlowNode, port?: string): GameFlowNode[] {
+  return incomingEdges(node, port)
     .map((edge) => nodes.value.find((item) => item.id === edge.from))
     .filter((item): item is GameFlowNode => Boolean(item))
+}
+
+/** 批量处理节点：取「处理组件」输入口的上游节点 */
+function processorNode(node: GameFlowNode): GameFlowNode | null {
+  const fromPort = incomingNodes(node, 'processor')[0]
+  if (fromPort) return fromPort
+  // 兼容旧流程：没有 toPort 时，若唯一上游是 ComfyUI 节点也当作处理器
+  const comfy = incomingNodes(node).find((item) => item.type === 'comfy')
+  return comfy ?? null
+}
+
+/** 批量处理节点：取「帧序列」输入口的上游抽帧节点 */
+function framesSourceNode(node: GameFlowNode): GameFlowNode | null {
+  const direct = incomingNodes(node, 'frames')[0]
+  if (direct) return direct
+  return incomingNodes(node).find((item) => item.type === 'frames') ?? null
 }
 
 /** 能作为 ComfyUI 图片入参的上游节点（图片 / 文件上传） */
@@ -1283,7 +1339,7 @@ function closeFramesPreview(): void {
 
 /** 批量处理节点的上游帧来源：优先用上游抽帧节点本次运行的帧，否则读它的输出目录 */
 async function batchInputFrames(node: GameFlowNode): Promise<Array<{ path: string; name: string }>> {
-  const framesNode = incomingNodes(node).find((item) => item.type === 'frames')
+  const framesNode = framesSourceNode(node)
   if (framesNode) {
     const result = framesResults.value[framesNode.id]
     if (result?.files.length) {
@@ -1297,6 +1353,7 @@ async function batchInputFrames(node: GameFlowNode): Promise<Array<{ path: strin
       if (listed.length) return listed.map((file) => ({ path: file.path, name: file.name }))
     }
   }
+  if (framesNode) return []
   const sourceDir = (node.config.batchSourceDir ?? '').trim()
   if (sourceDir) {
     const listed = await window.api.gameDev.listImages(sourceDir)
@@ -1307,22 +1364,30 @@ async function batchInputFrames(node: GameFlowNode): Promise<Array<{ path: strin
 
 async function runBatchComfyNode(node: GameFlowNode): Promise<void> {
   const cfg = node.config
-  const workflowId = cfg.workflowId ?? ''
-  if (!workflowId) {
-    runLog.value.push('  ✗ 批量处理：还没选工作流')
+  const processor = processorNode(node)
+  const workflowId = processor?.config.workflowId || cfg.workflowId || ''
+  const workflowName = processor?.config.workflowName || cfg.workflowName || workflowId
+  if (!processor) {
+    runLog.value.push('  ✗ 批量处理：没有接「处理组件」——把一个 ComfyUI 节点连到本节点的「处理组件」输入口')
     return
   }
+  if (!workflowId) {
+    runLog.value.push(`  ✗ 批量处理：处理组件「${processor.title}」还没选工作流`)
+    return
+  }
+  if (processor.config.mode === 'remote') {
+    runLog.value.push('  ! 批量处理暂只支持本地 ComfyUI（处理组件为远程模式）')
+  }
+  runLog.value.push(`  · 处理器：ComfyUI 节点「${processor.title}」→ 工作流「${workflowName}」`)
   const frames = await batchInputFrames(node)
   if (!frames.length) {
-    runLog.value.push('  ✗ 批量处理：没有输入图片序列（把「抽帧」节点连到本节点，或填图片目录）')
+    runLog.value.push('  ✗ 批量处理：没有输入图片序列（把「抽帧」节点连到本节点的「帧序列」输入口，或填图片目录）')
     return
   }
   const outputDir = (cfg.batchOutputDir ?? '').trim()
   const limit = Math.max(1, Math.min(500, Math.round(cfg.batchMaxFrames ?? 30)))
   const targets = frames.slice(0, limit)
-  runLog.value.push(
-    `  · 批量处理：${targets.length}/${frames.length} 张 → 工作流「${cfg.workflowName || workflowId}」`
-  )
+  runLog.value.push(`  · 批量处理：${targets.length}/${frames.length} 张`)
   if (outputDir) runLog.value.push(`  · 输出目录：${outputDir}`)
   batchProgress.value = { ...batchProgress.value, [node.id]: { done: 0, total: targets.length, failed: 0 } }
   let done = 0
@@ -2162,7 +2227,19 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
               </div>
-              <span class="port port--in" @pointerup.stop="finishConnect($event, node)" />
+              <span
+                v-for="input in inputDefs(node)"
+                :key="input.port"
+                class="port port--in"
+                :class="{ 'port--multi': inputDefs(node).length > 1 }"
+                :style="{ top: `${inputPortY(node, input.port) - node.y}px` }"
+                :title="input.label"
+                @pointerup.stop="finishConnect($event, node, input.port)"
+              >
+                <em v-if="inputDefs(node).length > 1" class="port__label port__label--in">
+                  {{ input.label }}
+                </em>
+              </span>
               <span
                 v-for="output in typeDef(node.type).outputs"
                 :key="output.port"
@@ -2748,42 +2825,31 @@ onBeforeUnmount(() => {
                 </template>
 
                 <template v-else-if="selectedNode.type === 'batchcomfy'">
-                  <el-form-item label="工作流（逐张执行）">
-                    <el-select
-                      :model-value="selectedNode.config.workflowId || ''"
-                      placeholder="选择去背景 / 拆分等工作流"
-                      filterable
-                      @update:model-value="
-                        (value: string) => {
-                          selectedNode!.config.workflowId = value
-                          selectedNode!.config.workflowName =
-                            workflows.find((item) => item.id === value)?.name ?? ''
-                          markDirty()
-                        }
-                      "
-                    >
-                      <el-option
-                        v-for="workflow in workflows"
-                        :key="workflow.id"
-                        :label="`${workflow.name}（${workflow.nodeCount} 节点 / ${workflow.imageInputs ?? 0} 图入参）`"
-                        :value="workflow.id"
-                      />
-                    </el-select>
-                  </el-form-item>
-                  <el-form-item label="输入图片序列">
+                  <el-form-item label="输入口「帧序列」">
                     <div class="frames-source">
-                      <span v-if="incomingNodes(selectedNode).some((item) => item.type === 'frames')" class="text-muted">
-                        上游抽帧节点：{{ incomingNodes(selectedNode).filter((item) => item.type === 'frames').map((item) => item.title).join('、') }}
-                        <template v-if="framesResults[incomingNodes(selectedNode).find((item) => item.type === 'frames')!.id]">
-                          （已抽 {{ framesResults[incomingNodes(selectedNode).find((item) => item.type === 'frames')!.id].count }} 帧）
+                      <span v-if="framesSourceNode(selectedNode)" class="text-muted">
+                        上游：{{ framesSourceNode(selectedNode)!.title }}
+                        <template v-if="framesResults[framesSourceNode(selectedNode)!.id]">
+                          （已抽 {{ framesResults[framesSourceNode(selectedNode)!.id].count }} 帧）
                         </template>
                       </span>
                       <el-input
                         v-else
                         v-model="selectedNode.config.batchSourceDir"
-                        placeholder="没有抽帧节点时，填图片目录（如 D:/project/assets/frames）"
+                        placeholder="没连抽帧节点时，填图片目录（如 D:/project/assets/frames）"
                         @input="markDirty"
                       />
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="输入口「处理组件」">
+                    <div class="frames-source">
+                      <span v-if="processorNode(selectedNode)" class="text-muted">
+                        ComfyUI 节点「{{ processorNode(selectedNode)!.title }}」→ 工作流
+                        {{ processorNode(selectedNode)!.config.workflowName || '未选择' }}
+                      </span>
+                      <span v-else class="text-muted">
+                        把「ComfyUI 生成」节点连到本节点的「处理组件」输入口，用它的工作流逐张处理
+                      </span>
                     </div>
                   </el-form-item>
                   <el-form-item label="输出目录">
@@ -3523,6 +3589,11 @@ onBeforeUnmount(() => {
   font-size: 9.5px;
   font-style: normal;
   white-space: nowrap;
+}
+
+.port__label--in {
+  right: auto;
+  left: 14px;
 }
 
 .inspector-body {

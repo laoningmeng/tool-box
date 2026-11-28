@@ -107,7 +107,8 @@ function normalizeFlow(flow: GameFlow): GameFlow {
       id: String(edge.id),
       from: String(edge.from),
       to: String(edge.to),
-      fromPort: edge.fromPort ? String(edge.fromPort).slice(0, 20) : 'out'
+      fromPort: edge.fromPort ? String(edge.fromPort).slice(0, 20) : 'out',
+      toPort: edge.toPort ? String(edge.toPort).slice(0, 20) : 'in'
     }))
   return {
     id: String(flow.id ?? ''),

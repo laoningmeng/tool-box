@@ -386,6 +386,8 @@ export interface GameFlowEdge {
   to: string
   /** 从哪个输出端口连出：out / true / false / body / next */
   fromPort?: string
+  /** 连到哪个输入口：in / frames / processor */
+  toPort?: string
 }
 
 export interface GameFlow {
