@@ -182,6 +182,7 @@ const keyInput = ref('')
 const keySaving = ref(false)
 
 const canvasRef = ref<HTMLElement | null>(null)
+const canvasScrollRef = ref<HTMLElement | null>(null)
 const connecting = ref<{ from: string; fromPort: string; x: number; y: number } | null>(null)
 const dragging = ref<{ id: string; offsetX: number; offsetY: number } | null>(null)
 
@@ -262,6 +263,88 @@ function onCanvasDrop(event: DragEvent): void {
 
 function toggleImmersive(): void {
   immersive.value = !immersive.value
+}
+
+/* ------------------------------ 快捷命令：缩放 / 移动 / 适应 ------------------------------ */
+
+function clampScale(value: number): number {
+  return Math.max(0.3, Math.min(2, Math.round(value * 100) / 100))
+}
+
+function zoomIn(): void {
+  scale.value = clampScale(scale.value + 0.1)
+}
+
+function zoomOut(): void {
+  scale.value = clampScale(scale.value - 0.1)
+}
+
+function resetZoom(): void {
+  scale.value = 1
+}
+
+function scrollCanvasBy(dx: number, dy: number): void {
+  const el = canvasScrollRef.value
+  if (!el) return
+  el.scrollBy({ left: dx, top: dy, behavior: 'auto' })
+}
+
+function moveSelected(dx: number, dy: number): void {
+  const node = selectedNode.value
+  if (!node) return
+  node.x = Math.max(0, Math.min(CANVAS_W - NODE_W, node.x + dx))
+  node.y = Math.max(0, Math.min(CANVAS_H - NODE_H, node.y + dy))
+  markDirty()
+}
+
+function duplicateSelected(): void {
+  const node = selectedNode.value
+  if (!node) return
+  const copy: GameFlowNode = {
+    ...node,
+    id: newNodeId(),
+    title: `${node.title} 副本`,
+    x: Math.min(CANVAS_W - NODE_W, node.x + 28),
+    y: Math.min(CANVAS_H - NODE_H, node.y + 28),
+    config: { ...node.config }
+  }
+  nodes.value.push(copy)
+  selectedId.value = copy.id
+  markDirty()
+}
+
+/** 适应画布：把所有节点缩放平移到可视区域内 */
+function fitView(): void {
+  const container = canvasScrollRef.value
+  if (!container) return
+  if (!nodes.value.length) {
+    scale.value = 1
+    container.scrollTo({ left: 0, top: 0 })
+    return
+  }
+  const minX = Math.min(...nodes.value.map((node) => node.x))
+  const minY = Math.min(...nodes.value.map((node) => node.y))
+  const maxX = Math.max(...nodes.value.map((node) => node.x + NODE_W))
+  const maxY = Math.max(...nodes.value.map((node) => node.y + NODE_H))
+  const pad = 60
+  const width = maxX - minX + pad * 2
+  const height = maxY - minY + pad * 2
+  const nextScale = clampScale(
+    Math.min((container.clientWidth - 24) / width, (container.clientHeight - 24) / height, 1.4)
+  )
+  scale.value = nextScale
+  requestAnimationFrame(() => {
+    container.scrollTo({
+      left: Math.max(0, (minX - pad) * nextScale),
+      top: Math.max(0, (minY - pad) * nextScale)
+    })
+  })
+}
+
+/** 数字键 1~9 快速添加组件 */
+function addByIndex(index: number): void {
+  const def = NODE_DEFS[index]
+  if (def) addNode(def.type)
 }
 
 function removeNode(id: string): void {
@@ -792,15 +875,96 @@ async function removeTask(task: AgentTask): Promise<void> {
 
 function onKeydown(event: KeyboardEvent): void {
   const target = event.target as HTMLElement
-  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+  const inField = Boolean(
+    target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+  )
+  const mod = event.ctrlKey || event.metaKey
+
+  // 保存 / 运行 / 复制：输入框里也生效
+  if (mod && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    void save()
+    return
+  }
+  if (mod && event.key === 'Enter') {
+    event.preventDefault()
+    void runFlow()
+    return
+  }
+  if (mod && event.key.toLowerCase() === 'd') {
+    event.preventDefault()
+    duplicateSelected()
+    return
+  }
+  if (inField) return
+
   if (event.key === 'Escape') {
     connecting.value = null
     if (immersive.value) immersive.value = false
     return
   }
-  if ((event.key === 'Delete' || event.key === 'Backspace') && selectedId.value) {
+
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    if (selectedId.value) {
+      event.preventDefault()
+      removeNode(selectedId.value)
+    }
+    return
+  }
+
+  // 移动：方向键移动选中节点；没有选中时平移画布
+  const arrowMap: Record<string, [number, number]> = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, -1],
+    ArrowDown: [0, 1]
+  }
+  const arrow = arrowMap[event.key]
+  if (arrow) {
     event.preventDefault()
-    removeNode(selectedId.value)
+    if (selectedNode.value) {
+      const step = event.shiftKey ? 1 : 10
+      moveSelected(arrow[0] * step, arrow[1] * step)
+    } else {
+      const step = event.shiftKey ? 20 : 80
+      scrollCanvasBy(-arrow[0] * step, -arrow[1] * step)
+    }
+    return
+  }
+
+  // 缩放
+  if (event.key === '+' || event.key === '=') {
+    event.preventDefault()
+    zoomIn()
+    return
+  }
+  if (event.key === '-' || event.key === '_') {
+    event.preventDefault()
+    zoomOut()
+    return
+  }
+  if (event.key === '0') {
+    event.preventDefault()
+    resetZoom()
+    return
+  }
+  if (event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    if (event.shiftKey) fitView()
+    else toggleImmersive()
+    return
+  }
+  if (event.key.toLowerCase() === 'b') {
+    event.preventDefault()
+    fitView()
+    return
+  }
+
+  // 数字键 1~9：快速添加组件
+  const digit = Number(event.key)
+  if (Number.isInteger(digit) && digit >= 1 && digit <= 9 && !mod) {
+    event.preventDefault()
+    addByIndex(digit - 1)
   }
 }
 
@@ -864,8 +1028,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </button>
           </template>
           <p class="palette-hint">
-            点组件或拖到画布上添加；拖节点标题栏移动；从右侧圆点（IF / 循环有多个出口）拖到目标左侧圆点连线；
-            点击连线删除；选中节点按 Delete 删除；点「全屏」进入专注画布。
+            点组件或拖到画布上添加（数字键 1~9 快速添加）；拖节点标题栏移动；从右侧圆点连线；
+            选中节点用方向键微调、Delete 删除；「快捷键」按钮里有完整命令列表。
           </p>
         </div>
       </aside>
@@ -874,13 +1038,34 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         <header class="panel__head">
           <h2 class="panel__title">画布</h2>
           <div class="canvas-tools">
-            <el-button size="small" @click="scale = Math.max(0.5, Math.round((scale - 0.1) * 10) / 10)">−</el-button>
+            <el-button size="small" @click="zoomOut">−</el-button>
             <span class="num">{{ Math.round(scale * 100) }}%</span>
-            <el-button size="small" @click="scale = Math.min(1.6, Math.round((scale + 0.1) * 10) / 10)">＋</el-button>
-            <el-button size="small" @click="scale = 1">100%</el-button>
+            <el-button size="small" @click="zoomIn">＋</el-button>
+            <el-button size="small" @click="resetZoom">100%</el-button>
+            <el-button size="small" @click="fitView">适应画布</el-button>
+            <el-popover placement="bottom-end" :width="330" trigger="click" title="快捷命令">
+              <template #reference>
+                <el-button size="small">快捷键</el-button>
+              </template>
+              <div class="shortcut-list">
+                <div class="shortcut-row"><kbd>Ctrl</kbd><kbd>S</kbd><span>保存流程</span></div>
+                <div class="shortcut-row"><kbd>Ctrl</kbd><kbd>Enter</kbd><span>运行流程</span></div>
+                <div class="shortcut-row"><kbd>Ctrl</kbd><kbd>D</kbd><span>复制选中节点</span></div>
+                <div class="shortcut-row"><kbd>Delete</kbd><span>删除选中节点 / 连线</span></div>
+                <div class="shortcut-row"><kbd>方向键</kbd><span>移动选中节点（无选中时平移画布）</span></div>
+                <div class="shortcut-row"><kbd>Shift</kbd><span>+ 方向键微调 1px</span></div>
+                <div class="shortcut-row"><kbd>+</kbd><kbd>−</kbd><span>放大 / 缩小画布</span></div>
+                <div class="shortcut-row"><kbd>0</kbd><span>缩放回 100%</span></div>
+                <div class="shortcut-row"><kbd>B</kbd><span>适应画布（Fit View）</span></div>
+                <div class="shortcut-row"><kbd>Shift</kbd><kbd>F</kbd><span>适应画布</span></div>
+                <div class="shortcut-row"><kbd>F</kbd><span>全屏 / 退出全屏</span></div>
+                <div class="shortcut-row"><kbd>1</kbd>~<kbd>9</kbd><span>快速添加面板第 1~9 个组件</span></div>
+                <div class="shortcut-row"><kbd>Esc</kbd><span>取消连线 / 退出全屏</span></div>
+              </div>
+            </el-popover>
           </div>
         </header>
-        <div class="canvas-scroll">
+        <div ref="canvasScrollRef" class="canvas-scroll">
           <div
             ref="canvasRef"
             class="canvas"
@@ -1462,6 +1647,39 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
   gap: 6px;
   font-size: 11.5px;
   color: var(--text-secondary);
+}
+
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.shortcut-row span {
+  margin-left: 6px;
+  color: var(--text-tertiary);
+}
+
+.shortcut-row kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 5px;
+  border: 1px solid var(--border-color);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-family: inherit;
+  text-align: center;
 }
 
 .canvas-scroll {
