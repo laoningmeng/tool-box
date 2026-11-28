@@ -196,8 +196,6 @@ function nodeWidth(node: GameFlowNode): number {
 function nodeHeight(node: GameFlowNode): number {
   return Math.max(MIN_NODE_H, Math.min(MAX_NODE_H, node.height ?? NODE_H))
 }
-const CANVAS_W = 2400
-const CANVAS_H = 1500
 
 const flowId = computed(() => String(route.params.id ?? ''))
 const flowName = ref('未命名流程')
@@ -207,6 +205,8 @@ const nodes = ref<GameFlowNode[]>([])
 const edges = ref<GameFlowEdge[]>([])
 const selectedId = ref('')
 const scale = ref(1)
+const viewX = ref(0)
+const viewY = ref(0)
 const dirty = ref(false)
 const saving = ref(false)
 const running = ref(false)
@@ -231,7 +231,18 @@ const keyInput = ref('')
 const keySaving = ref(false)
 
 const canvasRef = ref<HTMLElement | null>(null)
-const canvasScrollRef = ref<HTMLElement | null>(null)
+const gridStyle = computed(() => {
+  const size = 22 * scale.value
+  return {
+    backgroundSize: `${size}px ${size}px`,
+    backgroundPosition: `${viewX.value}px ${viewY.value}px`
+  }
+})
+
+const layerStyle = computed(() => ({
+  transform: `translate(${viewX.value}px, ${viewY.value}px) scale(${scale.value})`
+}))
+
 const spacePressed = ref(false)
 const panning = ref<{ startX: number; startY: number; left: number; top: number } | null>(null)
 const connecting = ref<{ from: string; fromPort: string; x: number; y: number } | null>(null)
@@ -276,8 +287,8 @@ function markDirty(): void {
 
 function addNodeAt(type: GameFlowNodeType, x: number, y: number): void {
   const node = makeNode(type)
-  node.x = Math.max(0, Math.min(CANVAS_W - NODE_W, Math.round(x - NODE_W / 2)))
-  node.y = Math.max(0, Math.min(CANVAS_H - NODE_H, Math.round(y - NODE_H / 2)))
+  node.x = Math.round(x - NODE_W / 2)
+  node.y = Math.round(y - NODE_H / 2)
   nodes.value.push(node)
   selectedId.value = node.id
   sidebarTab.value = 'inspector'
@@ -308,65 +319,88 @@ function onCanvasDrop(event: DragEvent): void {
   const type = event.dataTransfer?.getData('application/x-flow-node') as GameFlowNodeType | ''
   if (!type) return
   event.preventDefault()
-  const rect = canvasRef.value?.getBoundingClientRect()
-  if (!rect) return
-  const x = (event.clientX - rect.left) / scale.value
-  const y = (event.clientY - rect.top) / scale.value
-  addNodeAt(type, x, y)
+  const world = screenToWorld(event.clientX, event.clientY)
+  addNodeAt(type, world.x, world.y)
 }
 
 function toggleImmersive(): void {
   immersive.value = !immersive.value
 }
 
-/* ------------------------------ 快捷命令：缩放 / 移动 / 适应 ------------------------------ */
+/* ------------------------------ 无限画布：视图变换 / 快捷命令 ------------------------------ */
 
 function clampScale(value: number): number {
-  return Math.max(0.3, Math.min(2, Math.round(value * 100) / 100))
+  return Math.max(0.2, Math.min(3, Math.round(value * 100) / 100))
+}
+
+/** 屏幕坐标 → 画布世界坐标 */
+function screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
+  const rect = canvasRef.value?.getBoundingClientRect()
+  if (!rect) return { x: 0, y: 0 }
+  return {
+    x: (clientX - rect.left - viewX.value) / scale.value,
+    y: (clientY - rect.top - viewY.value) / scale.value
+  }
+}
+
+function viewportCenter(): { x: number; y: number } {
+  const rect = canvasRef.value?.getBoundingClientRect()
+  return { x: (rect?.width ?? 800) / 2, y: (rect?.height ?? 600) / 2 }
+}
+
+/** 以屏幕上某一点为中心缩放（默认视口中心） */
+function zoomAt(factor: number, screenX?: number, screenY?: number): void {
+  const center = viewportCenter()
+  const mx = screenX ?? center.x
+  const my = screenY ?? center.y
+  const worldX = (mx - viewX.value) / scale.value
+  const worldY = (my - viewY.value) / scale.value
+  const next = clampScale(scale.value * factor)
+  if (next === scale.value) return
+  scale.value = next
+  viewX.value = mx - worldX * next
+  viewY.value = my - worldY * next
 }
 
 function zoomIn(): void {
-  scale.value = clampScale(scale.value + 0.1)
+  zoomAt(1.1)
 }
 
 function zoomOut(): void {
-  scale.value = clampScale(scale.value - 0.1)
+  zoomAt(1 / 1.1)
 }
 
+/** 缩放回 100%，并把当前视图中心作为锚点 */
 function resetZoom(): void {
+  const center = viewportCenter()
+  const worldX = (center.x - viewX.value) / scale.value
+  const worldY = (center.y - viewY.value) / scale.value
   scale.value = 1
+  viewX.value = center.x - worldX
+  viewY.value = center.y - worldY
 }
 
 /** 滚轮缩放：以鼠标位置为中心 */
 function onCanvasWheel(event: WheelEvent): void {
-  const container = canvasScrollRef.value
-  if (!container) return
   event.preventDefault()
-  const rect = container.getBoundingClientRect()
-  const mouseX = event.clientX - rect.left
-  const mouseY = event.clientY - rect.top
-  const canvasX = (container.scrollLeft + mouseX) / scale.value
-  const canvasY = (container.scrollTop + mouseY) / scale.value
+  const rect = canvasRef.value?.getBoundingClientRect()
+  if (!rect) return
+  const mx = event.clientX - rect.left
+  const my = event.clientY - rect.top
   const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1
-  const next = clampScale(scale.value * factor)
-  if (next === scale.value) return
-  scale.value = next
-  requestAnimationFrame(() => {
-    container.scrollLeft = canvasX * next - mouseX
-    container.scrollTop = canvasY * next - mouseY
-  })
+  zoomAt(factor, mx, my)
 }
 
-/** 空格 + 鼠标拖动画布 */
+/** 空格 + 鼠标拖动画布（无限画布平移） */
 function onCanvasPanStart(event: PointerEvent): void {
   if (!spacePressed.value || event.button !== 0) return
-  const container = canvasScrollRef.value
+  const container = canvasRef.value
   if (!container) return
   panning.value = {
     startX: event.clientX,
     startY: event.clientY,
-    left: container.scrollLeft,
-    top: container.scrollTop
+    left: viewX.value,
+    top: viewY.value
   }
   container.setPointerCapture?.(event.pointerId)
   event.preventDefault()
@@ -374,31 +408,30 @@ function onCanvasPanStart(event: PointerEvent): void {
 
 function onCanvasPanMove(event: PointerEvent): void {
   const state = panning.value
-  const container = canvasScrollRef.value
-  if (!state || !container) return
-  container.scrollLeft = state.left - (event.clientX - state.startX)
-  container.scrollTop = state.top - (event.clientY - state.startY)
+  if (!state) return
+  viewX.value = state.left + (event.clientX - state.startX)
+  viewY.value = state.top + (event.clientY - state.startY)
 }
 
 function onCanvasPanEnd(event?: PointerEvent): void {
-  const container = canvasScrollRef.value
+  const container = canvasRef.value
   if (container && event && container.hasPointerCapture?.(event.pointerId)) {
     container.releasePointerCapture(event.pointerId)
   }
   panning.value = null
 }
 
+/** 方向键平移视图 */
 function scrollCanvasBy(dx: number, dy: number): void {
-  const el = canvasScrollRef.value
-  if (!el) return
-  el.scrollBy({ left: dx, top: dy, behavior: 'auto' })
+  viewX.value += dx
+  viewY.value += dy
 }
 
 function moveSelected(dx: number, dy: number): void {
   const node = selectedNode.value
   if (!node) return
-  node.x = Math.max(0, Math.min(CANVAS_W - nodeWidth(node), node.x + dx))
-  node.y = Math.max(0, Math.min(CANVAS_H - nodeHeight(node), node.y + dy))
+  node.x = Math.round(Math.max(-100000, Math.min(100000, node.x + dx)))
+  node.y = Math.round(Math.max(-100000, Math.min(100000, node.y + dy)))
   markDirty()
 }
 
@@ -409,8 +442,8 @@ function duplicateSelected(): void {
     ...node,
     id: newNodeId(),
     title: `${node.title} 副本`,
-    x: Math.min(CANVAS_W - nodeWidth(node), node.x + 28),
-    y: Math.min(CANVAS_H - nodeHeight(node), node.y + 28),
+    x: node.x + 28,
+    y: node.y + 28,
     config: { ...node.config }
   }
   nodes.value.push(copy)
@@ -420,11 +453,12 @@ function duplicateSelected(): void {
 
 /** 适应画布：把所有节点缩放平移到可视区域内 */
 function fitView(): void {
-  const container = canvasScrollRef.value
+  const container = canvasRef.value
   if (!container) return
   if (!nodes.value.length) {
     scale.value = 1
-    container.scrollTo({ left: 0, top: 0 })
+    viewX.value = 0
+    viewY.value = 0
     return
   }
   const minX = Math.min(...nodes.value.map((node) => node.x))
@@ -438,12 +472,8 @@ function fitView(): void {
     Math.min((container.clientWidth - 24) / width, (container.clientHeight - 24) / height, 1.4)
   )
   scale.value = nextScale
-  requestAnimationFrame(() => {
-    container.scrollTo({
-      left: Math.max(0, (minX - pad) * nextScale),
-      top: Math.max(0, (minY - pad) * nextScale)
-    })
-  })
+  viewX.value = (container.clientWidth - width * nextScale) / 2 - (minX - pad) * nextScale
+  viewY.value = (container.clientHeight - height * nextScale) / 2 - (minY - pad) * nextScale
 }
 
 /** 数字键 1~9 快速添加组件 */
@@ -493,29 +523,27 @@ function onNodePointerDown(event: PointerEvent, node: GameFlowNode): void {
   const rect = canvasRef.value?.getBoundingClientRect()
   if (!rect) return
   selectNode(node)
+  const world = screenToWorld(event.clientX, event.clientY)
   dragging.value = {
     id: node.id,
-    offsetX: (event.clientX - rect.left) / scale.value - node.x,
-    offsetY: (event.clientY - rect.top) / scale.value - node.y
+    offsetX: world.x - node.x,
+    offsetY: world.y - node.y
   }
   ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
   event.preventDefault()
 }
 
 function onCanvasPointerMove(event: PointerEvent): void {
-  const rect = canvasRef.value?.getBoundingClientRect()
-  if (!rect) return
-  const x = (event.clientX - rect.left) / scale.value
-  const y = (event.clientY - rect.top) / scale.value
+  const world = screenToWorld(event.clientX, event.clientY)
   if (dragging.value) {
     const node = nodes.value.find((item) => item.id === dragging.value?.id)
     if (!node) return
-    node.x = Math.max(0, Math.min(CANVAS_W - nodeWidth(node), Math.round(x - dragging.value.offsetX)))
-    node.y = Math.max(0, Math.min(CANVAS_H - nodeHeight(node), Math.round(y - dragging.value.offsetY)))
+    node.x = Math.round(world.x - dragging.value.offsetX)
+    node.y = Math.round(world.y - dragging.value.offsetY)
     markDirty()
     return
   }
-  if (connecting.value) connecting.value = { ...connecting.value, x, y }
+  if (connecting.value) connecting.value = { ...connecting.value, x: world.x, y: world.y }
 }
 
 function onCanvasPointerUp(): void {
@@ -560,14 +588,8 @@ function endResize(event?: PointerEvent): void {
 function startConnect(event: PointerEvent, node: GameFlowNode, port: string): void {
   if (spacePressed.value) return
   event.stopPropagation()
-  const rect = canvasRef.value?.getBoundingClientRect()
-  if (!rect) return
-  connecting.value = {
-    from: node.id,
-    fromPort: port,
-    x: (event.clientX - rect.left) / scale.value,
-    y: (event.clientY - rect.top) / scale.value
-  }
+  const world = screenToWorld(event.clientX, event.clientY)
+  connecting.value = { from: node.id, fromPort: port, x: world.x, y: world.y }
 }
 
 function finishConnect(event: PointerEvent, target: GameFlowNode): void {
@@ -593,32 +615,50 @@ function removeEdge(id: string): void {
   markDirty()
 }
 
-const edgePaths = computed(() =>
-  edges.value
+const edgeBox = computed(() => {
+  const points: Array<{ x: number; y: number }> = []
+  for (const node of nodes.value) {
+    points.push({ x: node.x, y: node.y })
+    points.push({ x: node.x + nodeWidth(node), y: node.y + nodeHeight(node) })
+  }
+  if (connecting.value) points.push({ x: connecting.value.x, y: connecting.value.y })
+  if (!points.length) return { x: 0, y: 0, width: 1, height: 1 }
+  const pad = 80
+  const minX = Math.min(...points.map((point) => point.x)) - pad
+  const minY = Math.min(...points.map((point) => point.y)) - pad
+  const maxX = Math.max(...points.map((point) => point.x)) + pad
+  const maxY = Math.max(...points.map((point) => point.y)) + pad
+  return { x: minX, y: minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) }
+})
+
+const edgePaths = computed(() => {
+  const box = edgeBox.value
+  return edges.value
     .map((edge) => {
       const from = nodes.value.find((node) => node.id === edge.from)
       const to = nodes.value.find((node) => node.id === edge.to)
       if (!from || !to) return null
-      const x1 = outputPortX(from)
-      const y1 = outputPortY(from, edge.fromPort ?? 'out')
-      const x2 = to.x
-      const y2 = inputPortY(to)
+      const x1 = outputPortX(from) - box.x
+      const y1 = outputPortY(from, edge.fromPort ?? 'out') - box.y
+      const x2 = to.x - box.x
+      const y2 = inputPortY(to) - box.y
       const dx = Math.max(40, Math.abs(x2 - x1) * 0.5)
       return { id: edge.id, d: `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}` }
     })
     .filter((item): item is { id: string; d: string } => Boolean(item))
-)
+})
 
-function tempPath(): string {
+const tempPath = computed(() => {
   if (!connecting.value) return ''
   const from = nodes.value.find((node) => node.id === connecting.value?.from)
   if (!from) return ''
-  const x1 = outputPortX(from)
-  const y1 = outputPortY(from, connecting.value.fromPort)
-  const x2 = connecting.value.x
-  const y2 = connecting.value.y
+  const box = edgeBox.value
+  const x1 = outputPortX(from) - box.x
+  const y1 = outputPortY(from, connecting.value.fromPort) - box.y
+  const x2 = connecting.value.x - box.x
+  const y2 = connecting.value.y - box.y
   return `M ${x1} ${y1} C ${x1 + 70} ${y1}, ${x2 - 70} ${y2}, ${x2} ${y2}`
-}
+})
 
 /* ------------------------------ 节点摘要 ------------------------------ */
 
@@ -716,6 +756,7 @@ async function loadFlow(): Promise<void> {
     if (node.type === 'image' && node.config.imageRef) void loadImagePreview(node)
   }
   dirty.value = false
+  if (nodes.value.length) requestAnimationFrame(() => fitView())
   if (!nodes.value.length) {
     const start = makeNode('start')
     const task = makeNode('task')
@@ -1340,7 +1381,7 @@ onBeforeUnmount(() => {
           </template>
           <p class="palette-hint">
             点组件或拖到画布上添加（数字键 1~9 快速添加）；拖节点标题栏移动；从右侧圆点连线；
-            选中节点用方向键微调、Delete 删除；滚轮缩放画布，按住空格拖动画布平移。
+            选中节点用方向键微调、Delete 删除；无限画布：滚轮缩放、空格 + 拖动平移，节点可放到任意位置。
           </p>
         </div>
       </aside>
@@ -1379,27 +1420,26 @@ onBeforeUnmount(() => {
           </div>
         </header>
         <div
-          ref="canvasScrollRef"
-          class="canvas-scroll"
+          ref="canvasRef"
+          class="canvas-viewport"
           :class="{ 'is-space-pan': spacePressed, 'is-panning': Boolean(panning) }"
+          :style="gridStyle"
           @wheel.prevent="onCanvasWheel"
           @pointerdown="onCanvasPanStart"
           @pointermove="onCanvasPanMove"
           @pointerup="onCanvasPanEnd"
           @pointercancel="onCanvasPanEnd"
+          @click.self="selectedId = ''"
+          @dragover="onCanvasDragOver"
+          @drop="onCanvasDrop"
         >
-          <div
-            ref="canvasRef"
-            class="canvas"
-            :style="{ width: `${CANVAS_W}px`, height: `${CANVAS_H}px`, transform: `scale(${scale})` }"
-            @pointermove="onCanvasPointerMove"
-            @pointerup="onCanvasPointerUp"
-            @pointerleave="onCanvasPointerUp"
-            @click.self="selectedId = ''"
-            @dragover="onCanvasDragOver"
-            @drop="onCanvasDrop"
-          >
-            <svg class="edges" :width="CANVAS_W" :height="CANVAS_H">
+          <div class="canvas-layer" :style="layerStyle">
+            <svg
+              class="edges"
+              :width="edgeBox.width"
+              :height="edgeBox.height"
+              :style="{ left: `${edgeBox.x}px`, top: `${edgeBox.y}px` }"
+            >
               <path
                 v-for="path in edgePaths"
                 :key="path.id"
@@ -1409,7 +1449,7 @@ onBeforeUnmount(() => {
               >
                 <title>点击删除这条连线</title>
               </path>
-              <path v-if="connecting" :d="tempPath()" class="edge is-temp" />
+              <path v-if="connecting" :d="tempPath" class="edge is-temp" />
             </svg>
 
             <article
@@ -1424,6 +1464,8 @@ onBeforeUnmount(() => {
                 height: `${nodeHeight(node)}px`,
                 '--node-color': typeDef(node.type).color
               }"
+              @pointermove="onCanvasPointerMove"
+              @pointerup="onCanvasPointerUp"
               @click.stop="selectNode(node)"
             >
               <header class="node__head" @pointerdown="onNodePointerDown($event, node)">
@@ -1460,10 +1502,10 @@ onBeforeUnmount(() => {
                 @pointerup="endResize"
                 @pointercancel="endResize"
               />
-            </article>
+              </article>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
       <aside class="panel inspector" :class="{ 'is-collapsed': rightCollapsed }">
         <header v-if="!rightCollapsed" class="panel__head inspector-head">
@@ -2191,31 +2233,40 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-.canvas-scroll.is-space-pan {
+.canvas-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  cursor: default;
+  background-color: #0b1220;
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--text-tertiary) 32%, transparent) 1px,
+    transparent 1px
+  );
+  touch-action: none;
+}
+
+.canvas-viewport.is-space-pan {
   cursor: grab;
 }
 
-.canvas-scroll.is-space-pan.is-panning {
+.canvas-viewport.is-space-pan.is-panning {
   cursor: grabbing;
 }
 
-.canvas-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  background:
-    radial-gradient(circle, color-mix(in srgb, var(--text-tertiary) 28%, transparent) 1px, transparent 1px) 0 0 / 22px 22px,
-    #0b1220;
-}
-
-.canvas {
-  position: relative;
+.canvas-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
   transform-origin: 0 0;
+  will-change: transform;
 }
 
 .edges {
   position: absolute;
-  inset: 0;
+  overflow: visible;
   pointer-events: none;
 }
 
