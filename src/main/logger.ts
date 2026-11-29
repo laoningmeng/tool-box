@@ -32,7 +32,13 @@ export function setLogLevel(level: LogLevel): void {
 
 export function log(level: LogLevel, ...args: unknown[]): void {
   const method: 'log' | 'info' | 'warn' | 'error' = level === 'debug' ? 'log' : level
-  console[method]('[main]', ...args)
+  // 终端 / 父进程退出后标准输出会变成 EPIPE，这里必须兜住：
+  // 往控制台写日志失败不该把整个主进程带崩（之前会弹「A JavaScript error occurred in the main process」）。
+  try {
+    console[method]('[main]', ...args)
+  } catch {
+    /* 输出管道已断开，忽略 */
+  }
   if (LEVEL_WEIGHT[level] < LEVEL_WEIGHT[minLevel]) return
   try {
     const line = `${new Date().toISOString()} [${level.toUpperCase()}] ${args

@@ -12,6 +12,16 @@ let tray: Tray | null = null
 
 const isDev = Boolean(process.env.ELECTRON_RENDERER_URL)
 
+/**
+ * 标准输出兜底：应用从终端 / 被父进程拉起的管道里脱离后，stdout 会 EPIPE。
+ * 不接管的话，下一次 console.log 就会抛未捕获异常，主进程弹「JavaScript error」对话框。
+ */
+for (const stream of [process.stdout, process.stderr]) {
+  stream?.on('error', () => {
+    /* 管道已断开：丢弃输出，进程继续跑 */
+  })
+}
+
 function resolveIcon(): string | undefined {
   const candidates = [
     path.join(app.getAppPath(), 'build', 'icon.ico'),
