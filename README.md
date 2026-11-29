@@ -13,6 +13,7 @@ npm run build               # 构建 main / preload / renderer 三段产物到 o
 npm run app                 # 构建后以桌面应用方式启动（自动 --no-sandbox）
 npm run setup:python        # 可选：下载内置 Python 运行时（工作流模块需要）
 npm run setup:backend       # 给内置运行时安装后端依赖（FastAPI / SQLAlchemy，setup:python 会自动带上）
+npm run setup:ocr           # 可选：安装本地大模型推理依赖（torch / transformers，约 3GB）
 npm run app:debug           # 同上，额外开 --remote-debugging-port=9355
 npm run smoke               # 冒烟验收：CDP 断言页面 / IPC 并截图到 .tmp/screenshots
 npm run dist                # 打包 Windows NSIS 安装包到 release/
@@ -28,6 +29,7 @@ npm run dist                # 打包 Windows NSIS 安装包到 release/
 | ↳ 实验台 | `#/models/lab/:id` | 游戏角色调整台：左「部件/骨架」结构树、中视口 + 时间轴、右「动作/动作库/分组/选中」；支持部件显隐、骨骼定位、动作播放与拖动、内置动作库、截图；**顶部「全屏」一键进入专注模式**（系统全屏 + 隐藏侧栏顶栏，画布从 ~1150×690 变成 1888×963） |
 | ↳ 配置管理 | `#/models/config` | Tripo / Meshy API Key（safeStorage 加密落库，只回显掩码）+ 默认导入目录 + 来源识别开关 |
 | 工作流管理 | `#/workflow` | 流程列表（分类聚合、上传 API 格式 JSON、解析报告）+ 执行页（参数表单、进度轮询、出图预览） |
+| 本地大模型 | `#/local-models/xiaomi-ocr` | Xiaomi-OCR-0（0.8B 文档解析 / OCR 视觉语言模型）：配置模型存储路径与推理设备、加载 / 卸载模型、选图识别；推理走项目内置 Python 的 REST 接口（`/api/local-models/xiaomi-ocr/*`） |
 | 系统设置 | `#/settings` | 基础设置 / 外观（主题色即时生效）/ 存储与数据 / 关于系统 四栏 |
 | 404 | 任意未知路由 | 独立样式页，带返回入口 |
 

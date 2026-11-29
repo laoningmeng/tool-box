@@ -1,4 +1,10 @@
-import type { AppSettings, ComfyWorkflow, ModelConfigStored, ResourceItem } from './types'
+import type {
+  AppSettings,
+  ComfyWorkflow,
+  LocalModelConfigStored,
+  ModelConfigStored,
+  ResourceItem
+} from './types'
 import t2iZImage from './builtin-workflows/t2i-z-image-turbo.json'
 import i2iThreeSide from './builtin-workflows/i2i-three-side.json'
 import i2i2Refs from './builtin-workflows/i2i-2-refs.json'
@@ -37,6 +43,18 @@ export const defaultModelConfig: ModelConfigStored = {
   meshyApiKey: '',
   defaultImportDir: '',
   autoDetectSource: true
+}
+
+/**
+ * 本地大模型的默认配置。
+ * 模型目录默认指向本机已下载的存放位置，换机器时在页面上改一下即可。
+ */
+export const defaultLocalModelConfig: LocalModelConfigStored = {
+  xiaomiOcr: {
+    modelDir: 'D:\\model_repo',
+    device: 'auto',
+    maxNewTokens: 4096
+  }
 }
 
 /** 示例数据：用于占位，接入真实业务时删掉或改造成导入功能 */

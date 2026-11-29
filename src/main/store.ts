@@ -5,6 +5,8 @@ import type {
   AgentTask,
   AppSettings,
   LlmConfigStored,
+  LocalModelConfigPatch,
+  LocalModelConfigStored,
   ComfyWorkflow,
   GameFlow,
   ModelAsset,
@@ -14,6 +16,7 @@ import type {
   ResourceItem
 } from '../shared/types'
 import {
+  defaultLocalModelConfig,
   defaultModelConfig,
   defaultSettings,
   seedResources,
@@ -36,6 +39,8 @@ export interface Database {
   models: ModelAsset[]
   /** 3D 工具配置（API Key 可能是 enc:v1: 密文） */
   modelConfig: ModelConfigStored
+  /** 本地大模型配置（模型存放路径、推理设备等） */
+  localModelConfig: LocalModelConfigStored
   /** 用户主动删掉的内置流程 id：不再自动补回来 */
   deletedBuiltinIds: string[]
   /** 媒体库：工作流生成结果的引用 */
@@ -132,6 +137,9 @@ function seedDatabase(): Database {
     // 模型库默认为空：这些文件在用户本机，不能伪造示例路径
     models: [],
     modelConfig: { ...defaultModelConfig },
+    localModelConfig: {
+      xiaomiOcr: { ...defaultLocalModelConfig.xiaomiOcr }
+    },
     deletedBuiltinIds: [],
     media: [],
     deletedMediaKeys: [],
@@ -202,6 +210,12 @@ function mergeDefaults(raw: Partial<Database>): Database {
     ),
     models: Array.isArray(raw.models) ? (raw.models as ModelAsset[]) : base.models,
     modelConfig: { ...base.modelConfig, ...(raw.modelConfig ?? {}) },
+    localModelConfig: {
+      xiaomiOcr: {
+        ...base.localModelConfig.xiaomiOcr,
+        ...(raw.localModelConfig?.xiaomiOcr ?? {})
+      }
+    },
     deletedBuiltinIds: Array.isArray(raw.deletedBuiltinIds) ? raw.deletedBuiltinIds : [],
     media: Array.isArray(raw.media) ? (raw.media as MediaItem[]) : [],
     deletedMediaKeys: Array.isArray(raw.deletedMediaKeys) ? raw.deletedMediaKeys : [],
@@ -279,6 +293,31 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   current.settings = { ...current.settings, ...patch }
   persist()
   return current.settings
+}
+
+/** 本地大模型配置：读 / 合并写，缺字段补默认值 */
+export function getLocalModelConfig(): LocalModelConfigStored {
+  const current = getDb().localModelConfig
+  return {
+    xiaomiOcr: { ...defaultLocalModelConfig.xiaomiOcr, ...(current?.xiaomiOcr ?? {}) }
+  }
+}
+
+export function saveLocalModelConfig(patch: LocalModelConfigPatch): LocalModelConfigStored {
+  const db = getDb()
+  const next = getLocalModelConfig()
+  if (patch.xiaomiOcr) {
+    next.xiaomiOcr = { ...next.xiaomiOcr, ...patch.xiaomiOcr }
+    // 路径统一去掉首尾空白与结尾斜杠，避免 Windows 下出现 "D:\\model_repo\\"
+    next.xiaomiOcr.modelDir = (next.xiaomiOcr.modelDir ?? '').trim().replace(/[\\/]+$/, '')
+    if (!Number.isFinite(next.xiaomiOcr.maxNewTokens) || next.xiaomiOcr.maxNewTokens < 16) {
+      next.xiaomiOcr.maxNewTokens = defaultLocalModelConfig.xiaomiOcr.maxNewTokens
+    }
+    next.xiaomiOcr.maxNewTokens = Math.min(16384, Math.round(next.xiaomiOcr.maxNewTokens))
+  }
+  db.localModelConfig = next
+  persist()
+  return next
 }
 
 export function resetSettings(): AppSettings {

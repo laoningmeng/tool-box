@@ -9,3 +9,7 @@ pydantic-settings>=2.0
 # PSD 解析（角色拆分结果的分层预览）
 psd-tools>=1.10
 Pillow>=10.0
+
+# 本地大模型（Xiaomi-OCR）推理依赖体积很大（CUDA 版 torch 解压约 3GB），
+# 不放在这里，单独安装：npm run setup:ocr
+#   torch==2.14.0  torchvision==0.29.0  transformers==5.17.0  accelerate

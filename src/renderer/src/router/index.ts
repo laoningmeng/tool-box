@@ -74,10 +74,19 @@ const router = createRouter({
           meta: { title: '流程编辑器', group: '游戏开发' }
         },
         {
-          path: 'agents',
-          redirect: '/agents/dsh'
+          path: 'local-models',
+          redirect: '/local-models/xiaomi-ocr'
         },
         {
+          path: 'local-models/xiaomi-ocr',
+          name: 'local-model-xiaomi-ocr',
+          component: () => import('@renderer/views/local-models/xiaomi-ocr.vue'),
+          meta: { title: 'Xiaomi-OCR', group: '本地大模型' }
+        },
+        {
+          path: 'agents',
+          redirect: '/agents/dsh'
+        },        {
           path: 'agents/dsh',
           name: 'agent-dsh',
           component: () => import('@renderer/views/agents/index.vue'),

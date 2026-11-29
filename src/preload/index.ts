@@ -13,6 +13,10 @@ import type {
   ComfyRunRequest,
   ComfyStatus,
   ComfyWorkflow,
+  LocalModelConfigPatch,
+  LocalModelConfigStored,
+  LocalModelFillResult,
+  LocalModelImagePickResult,
   ModelAction,
   ModelActionInput,
   AgentInfo,
@@ -80,7 +84,10 @@ import type {
   ResourceQuery,
   ResourceSummary,
   UpdateCheckResult,
-  WorkflowCategory
+  WorkflowCategory,
+  XiaomiOcrInferInput,
+  XiaomiOcrInferResult,
+  XiaomiOcrStatus
 } from '../shared/types'
 
 /**
@@ -168,6 +175,20 @@ const api: BridgeApi = {
     pickImportDir: (): Promise<string | null> => ipcRenderer.invoke(IPC.modelConfig.pickDir),
     test: (tool: 'tripo' | 'meshy', apiKey?: string): Promise<ApiKeyTestResult> =>
       ipcRenderer.invoke(IPC.modelConfig.test, tool, apiKey)
+  },
+  localModel: {
+    config: (): Promise<LocalModelConfigStored> => ipcRenderer.invoke(IPC.localModel.config),
+    saveConfig: (patch: LocalModelConfigPatch): Promise<LocalModelConfigStored> =>
+      ipcRenderer.invoke(IPC.localModel.saveConfig, patch),
+    pickModelDir: (): Promise<string | null> => ipcRenderer.invoke(IPC.localModel.pickModelDir),
+    pickImage: (): Promise<LocalModelImagePickResult> => ipcRenderer.invoke(IPC.localModel.pickImage),
+    status: (deep?: boolean): Promise<XiaomiOcrStatus> =>
+      ipcRenderer.invoke(IPC.localModel.status, deep),
+    load: (): Promise<XiaomiOcrStatus> => ipcRenderer.invoke(IPC.localModel.load),
+    unload: (): Promise<XiaomiOcrStatus> => ipcRenderer.invoke(IPC.localModel.unload),
+    fillFiles: (): Promise<LocalModelFillResult> => ipcRenderer.invoke(IPC.localModel.fillFiles),
+    infer: (input: XiaomiOcrInferInput): Promise<XiaomiOcrInferResult> =>
+      ipcRenderer.invoke(IPC.localModel.infer, input)
   },
   python: {
     status: (): Promise<PythonStatus> => ipcRenderer.invoke(IPC.python.status),

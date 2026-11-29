@@ -1125,6 +1125,167 @@ export interface ModelConfigApi {
   test(tool: 'tripo' | 'meshy', apiKey?: string): Promise<ApiKeyTestResult>
 }
 
+/* ------------------------------- 本地大模型 ------------------------------- */
+
+/** 本地模型存储路径配置（落库） */
+export interface LocalModelConfigStored {
+  xiaomiOcr: XiaomiOcrConfig
+}
+
+export interface XiaomiOcrConfig {
+  /** 模型目录或 model.safetensors 文件路径，留空表示未配置 */
+  modelDir: string
+  /** 推理设备：auto = 有 CUDA 就用 GPU */
+  device: 'auto' | 'cuda' | 'cpu'
+  /** 单次识别最多生成多少 token */
+  maxNewTokens: number
+}
+
+export interface LocalModelConfigPatch {
+  xiaomiOcr?: Partial<XiaomiOcrConfig>
+}
+
+/** 模型目录里的单个文件检查结果 */
+export interface LocalModelFileState {
+  name: string
+  required: boolean
+  present: boolean
+  bytes: number
+  /** 缺失文件的补救说明 */
+  hint?: string
+}
+
+/** 内置 Python 运行时里推理依赖的状态 */
+export interface LocalModelEnv {
+  pythonVersion: string
+  torch: string
+  transformers: string
+  torchvision: string
+  pillow: string
+  /** torch 是否探测到 CUDA */
+  cudaAvailable: boolean
+  cudaDevice: string
+  cudaVersion: string
+  /** 本次实际会用的设备与精度 */
+  device: string
+  dtype: string
+  missing: string[]
+  error?: string
+}
+
+/** 模型在 Python 进程里的加载状态 */
+export interface XiaomiOcrRuntime {
+  state: 'idle' | 'loading' | 'ready' | 'error'
+  modelDir: string
+  device: string
+  dtype: string
+  loadedAt: string
+  loadSeconds: number
+  lastError: string
+  requestCount: number
+  lastInferMs: number
+}
+
+export interface LocalModelPromptPreset {
+  key: string
+  label: string
+  prompt: string
+}
+
+export interface XiaomiOcrStatus {
+  id: 'xiaomi-ocr'
+  name: string
+  repo: string
+  pageUrl: string
+  /** 配置里填的原始路径 */
+  configuredPath: string
+  /** 解析后的模型目录 */
+  modelDir: string
+  dirExists: boolean
+  weightPath: string
+  weightBytes: number
+  files: LocalModelFileState[]
+  /** 模型文件是否齐全 */
+  filesReady: boolean
+  /** 文件 + 依赖都就绪才算可用 */
+  ready: boolean
+  notes: string[]
+  presets: LocalModelPromptPreset[]
+  env: LocalModelEnv | null
+  runtime: XiaomiOcrRuntime
+  /** 后端 REST 服务的端口与令牌，用于页面上的 curl 示例 */
+  rest: LocalModelRestInfo
+  checkedAt: string
+}
+
+export interface LocalModelRestInfo {
+  baseUrl: string
+  token: string
+  docsUrl: string
+}
+
+export interface XiaomiOcrInferInput {
+  imagePath: string
+  /** preset 与 prompt 二选一，都传时 prompt 优先 */
+  preset?: string
+  prompt?: string
+  maxNewTokens?: number
+  /** 图片还没加载时先自动加载模型 */
+  autoLoad?: boolean
+}
+
+export interface XiaomiOcrInferResult {
+  text: string
+  preset: string
+  prompt: string
+  imagePath: string
+  imageBytes: number
+  device: string
+  dtype: string
+  modelDir: string
+  elapsedMs: number
+  promptTokens: number
+  outputTokens: number
+  maxNewTokens: number
+  finishedAt: string
+}
+
+export interface LocalModelFillResult {
+  ok: boolean
+  modelDir: string
+  downloaded: string[]
+  skipped: string[]
+  failed: Array<{ name: string; error: string }>
+}
+
+export interface LocalModelImagePickResult {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  name?: string
+  /** 预览用 dataURL（不落盘） */
+  dataUrl?: string
+  bytes?: number
+  error?: string
+}
+
+export interface LocalModelApi {
+  config(): Promise<LocalModelConfigStored>
+  saveConfig(patch: LocalModelConfigPatch): Promise<LocalModelConfigStored>
+  /** 选择模型目录（只返回路径，不写入配置） */
+  pickModelDir(): Promise<string | null>
+  /** 选择一张图片并返回预览 dataURL */
+  pickImage(): Promise<LocalModelImagePickResult>
+  /** 读取模型文件状态 + 依赖状态（deep=true 时会 import torch 探测 GPU，较慢） */
+  status(deep?: boolean): Promise<XiaomiOcrStatus>
+  /** 把模型加载进内置 Python 进程（首次会慢，之后常驻显存） */
+  load(): Promise<XiaomiOcrStatus>
+  unload(): Promise<XiaomiOcrStatus>
+  /** 从 ModelScope 补齐 config.json / tokenizer 等小文件 */
+  fillFiles(): Promise<LocalModelFillResult>
+  infer(input: XiaomiOcrInferInput): Promise<XiaomiOcrInferResult>
+}
+
 /* ---------------------------------- API ---------------------------------- */
 
 export interface SettingsApi {
@@ -1219,6 +1380,7 @@ export interface BridgeApi {
   resource: ResourceApi
   model: ModelApi
   modelConfig: ModelConfigApi
+  localModel: LocalModelApi
   python: PythonApi
   comfy: ComfyApi
   media: MediaApi

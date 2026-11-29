@@ -36,13 +36,44 @@ app/
     builtin.py         内置示例任务 demo / sleep（不含业务）
   services/
     comfy.py           ComfyUI 适配（标准库 urllib）
+    xiaomi_ocr.py      Xiaomi-OCR-0 本地推理（懒加载 torch，模型常驻）
   api/v1/
     router.py          /api 汇总（含鉴权依赖）
     system.py          /api/health、/api/status
     tasks.py           /api/tasks 提交 / 列表 / 详情 / 取消
     comfy.py           /api/comfy/*（沿用 Electron 既有路径）
+    local_models.py    /api/local-models/*（本地大模型：状态 / 加载 / 识图）
   schemas/             Pydantic 出入参
 ```
+
+## 本地大模型（Xiaomi-OCR）
+
+权重不进仓库，放本机任意目录，由页面配置路径。推理依赖单独装：
+
+```bash
+npm run setup:ocr          # torch 2.14 + torchvision 0.29 + transformers 5.17
+npm run setup:ocr -- -Cpu  # 没有 N 卡时用 CPU 版（慢很多）
+```
+
+接口（都要带 `X-App-Token`）：
+
+| 方法 | 路径 | 说明 |
+| -- | -- | -- |
+| GET | `/api/local-models` | 支持的模型清单 |
+| GET | `/api/local-models/xiaomi-ocr/status` | 文件 / 依赖 / 加载状态 |
+| POST | `/api/local-models/xiaomi-ocr/load` | 读权重进显存 |
+| POST | `/api/local-models/xiaomi-ocr/unload` | 释放模型 |
+| POST | `/api/local-models/xiaomi-ocr/fill-files` | 从 ModelScope 补 config / tokenizer |
+| POST | `/api/local-models/xiaomi-ocr/infer` | 识图，返回文本与耗时 |
+
+```bash
+curl.exe -X POST http://127.0.0.1:<port>/api/local-models/xiaomi-ocr/infer \
+  -H "Content-Type: application/json" -H "X-App-Token: <token>" \
+  -d '{"modelDir":"D:\\model_repo","imagePath":"D:\\doc.png","preset":"document"}'
+```
+
+`preset` 可选 `document`（整页 Markdown）、`text`、`table`、`formula`、`kie`；
+也可以用 `prompt` 传自定义提示词。图片也可以走 `imageBase64`（支持 dataURL）。
 
 ## 统一响应
 

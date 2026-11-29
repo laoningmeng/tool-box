@@ -5,6 +5,7 @@ import type {
   AppSettings,
   AppSystemInfo,
   BackupResult,
+  LocalModelConfigPatch,
   ModelBonePose,
   ModelConfigPatch,
   ModelInput,
@@ -14,7 +15,8 @@ import type {
   ResourceItem,
   ResourceQuery,
   ResourceSummary,
-  UpdateCheckResult
+  UpdateCheckResult,
+  XiaomiOcrInferInput
 } from '../shared/types'
 import { IPC } from '../shared/channels'
 import {
@@ -115,6 +117,17 @@ import {
   testModelKey,
   updateModel
 } from './services/models'
+import {
+  fillXiaomiOcrFiles,
+  getLocalModelConfigView,
+  getXiaomiOcrStatus,
+  inferXiaomiOcr,
+  loadXiaomiOcrModel,
+  pickLocalModelDir,
+  pickLocalModelImage,
+  saveLocalModelConfigView,
+  unloadXiaomiOcrModel
+} from './services/local-models'
 import type {
   AgentTaskInput,
   AgentTaskStatus,
@@ -387,6 +400,23 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.modelConfig.test, (_event, tool: 'tripo' | 'meshy', apiKey?: string) =>
     testModelKey(tool, apiKey)
   )
+
+  /* ------------------------------ 本地大模型 ------------------------------- */
+  ipcMain.handle(IPC.localModel.config, () => getLocalModelConfigView())
+  ipcMain.handle(IPC.localModel.saveConfig, (_event, patch: LocalModelConfigPatch) =>
+    saveLocalModelConfigView(patch)
+  )
+  ipcMain.handle(IPC.localModel.pickModelDir, (event) =>
+    pickLocalModelDir(BrowserWindow.fromWebContents(event.sender))
+  )
+  ipcMain.handle(IPC.localModel.pickImage, (event) =>
+    pickLocalModelImage(BrowserWindow.fromWebContents(event.sender))
+  )
+  ipcMain.handle(IPC.localModel.status, (_event, deep?: boolean) => getXiaomiOcrStatus(Boolean(deep)))
+  ipcMain.handle(IPC.localModel.load, () => loadXiaomiOcrModel())
+  ipcMain.handle(IPC.localModel.unload, () => unloadXiaomiOcrModel())
+  ipcMain.handle(IPC.localModel.fillFiles, () => fillXiaomiOcrFiles())
+  ipcMain.handle(IPC.localModel.infer, (_event, input: XiaomiOcrInferInput) => inferXiaomiOcr(input))
 
   /* --------------------------------- Python -------------------------------- */
   ipcMain.handle(IPC.python.status, async () => {

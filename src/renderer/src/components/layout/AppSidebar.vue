@@ -11,6 +11,7 @@ import {
   Expand,
   FolderOpened,
   Grid,
+  MagicStick,
   Setting
 } from '@element-plus/icons-vue'
 import { useAppStore } from '@renderer/stores/app'
@@ -71,6 +72,12 @@ const navItems: NavItem[] = [
     ]
   },
   {
+    path: '/local-models',
+    title: '本地大模型',
+    icon: MagicStick,
+    children: [{ path: '/local-models/xiaomi-ocr', title: 'Xiaomi-OCR' }]
+  },
+  {
     path: '/workflow',
     title: '工作流管理',
     icon: Connection,
@@ -89,7 +96,7 @@ const router = useRouter()
 
 const collapsed = computed(() => appStore.sidebarCollapsed)
 const activePath = computed(() => route.path)
-const expanded = ref<string[]>(['/models', '/workflow', '/spine', '/agents', '/game-dev'])
+const expanded = ref<string[]>(['/models', '/workflow', '/spine', '/agents', '/game-dev', '/local-models'])
 
 function isActive(path: string): boolean {
   return activePath.value === path || activePath.value.startsWith(`${path}/`)

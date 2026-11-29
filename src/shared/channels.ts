@@ -57,6 +57,18 @@ export const IPC = {
     pickDir: 'model-config:pick-dir',
     test: 'model-config:test'
   },
+  /** 本地大模型（Xiaomi-OCR 等）：配置 + 调用内置 Python 后端 */
+  localModel: {
+    config: 'local-model:config',
+    saveConfig: 'local-model:save-config',
+    pickModelDir: 'local-model:pick-model-dir',
+    pickImage: 'local-model:pick-image',
+    status: 'local-model:status',
+    load: 'local-model:load',
+    unload: 'local-model:unload',
+    fillFiles: 'local-model:fill-files',
+    infer: 'local-model:infer'
+  },
   python: {
     status: 'python:status',
     runtime: 'python:runtime',

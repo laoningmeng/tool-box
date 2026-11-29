@@ -39,4 +39,12 @@ npm run app:debug  # 带 9355 调试端口
 npm run typecheck  # 双份类型检查
 npm run build      # 构建
 npm run smoke      # 冒烟测试
+npm run setup:ocr  # 本地大模型推理依赖（torch/transformers，装在 runtime/python）
 ```
+
+## 本地大模型
+
+- 页面：`本地大模型 · Xiaomi-OCR`（`#/local-models/xiaomi-ocr`），模型路径存在 `database.json` 的 `localModelConfig`
+- 推理在 `runtime/backend/app/services/xiaomi_ocr.py`，接口在 `app/api/v1/local_models.py`，前缀 `/api/local-models`
+- 主进程不加载模型，只通过 `pythonRunner` 调后端 REST；渲染层只走 IPC（`window.api.localModel`）
+- 模型权重（1.7GB）不进仓库，缺失的 `config.json` / tokenizer 可由页面「补齐配置与分词器」从 ModelScope 拉取
