@@ -68,6 +68,7 @@ import {
   launchAgent,
   listAgents,
   listAgentSettings,
+  listAgentSkills,
   openAgentDir,
   previewAgentCommand,
   runAgent,
@@ -516,6 +517,7 @@ export function registerIpc(): void {
     updateAgentSettings(id, settings)
   )
   ipcMain.handle(IPC.agent.previewCommand, (_event, id: string) => previewAgentCommand(id))
+  ipcMain.handle(IPC.agent.skills, (_event, id: string) => listAgentSkills(id))
   ipcMain.handle(IPC.agent.runTask, (_event, input: AgentRunInput) => runAgent(input))
   ipcMain.handle(IPC.agent.dshCliStatus, () => getDshCliStatus())
   ipcMain.handle(IPC.agent.saveDshApiKey, (_event, apiKey: string) => saveDshApiKey(apiKey))

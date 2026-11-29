@@ -3,7 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, FolderOpened, Key, Refresh, VideoPlay } from '@element-plus/icons-vue'
-import type { AgentCommandPreview, AgentInfo, AgentRunSettings, AgentTask, DshCliStatus } from '@shared/types'
+import type {
+  AgentCommandPreview,
+  AgentInfo,
+  AgentRunSettings,
+  AgentSkillsSummary,
+  AgentTask,
+  DshCliStatus
+} from '@shared/types'
 
 /** Agent 管理：检测本机的 DeepSeek Harness / Codex / ZCode，查看路径与进程，可打开目录、启动 CLI */
 const route = useRoute()
@@ -28,6 +35,19 @@ const dshKeySaving = ref(false)
 const agentSettings = ref<Record<string, AgentRunSettings>>({})
 const preview = ref<AgentCommandPreview>({ launch: '', exec: '', note: '' })
 const savingTuning = ref(false)
+/** 该 Agent 的 skills 扫描结果（只读） */
+const skills = ref<AgentSkillsSummary | null>(null)
+const skillsLoading = ref(false)
+const skillFilter = ref('')
+const filteredSkills = computed(() => {
+  const list = skills.value?.skills ?? []
+  const keyword = skillFilter.value.trim().toLowerCase()
+  if (!keyword) return list
+  return list.filter((item) =>
+    `${item.name} ${item.id} ${item.description}`.toLowerCase().includes(keyword)
+  )
+})
+const primarySkillRoot = computed(() => skills.value?.roots.find((item) => item.exists) ?? null)
 let taskTimer: number | null = null
 
 const agentId = computed(() => String(route.path.split('/').filter(Boolean).pop() ?? 'dsh'))
@@ -117,7 +137,20 @@ async function removeTask(task: AgentTask): Promise<void> {
 }
 
 async function refresh(): Promise<void> {
-  await Promise.all([loadTasks(), refreshAgents(), loadDshStatus(), loadAgentSettings()])
+  await Promise.all([loadTasks(), refreshAgents(), loadDshStatus(), loadAgentSettings(), loadSkills()])
+}
+
+/** 扫描 skills 目录（只读展示，不改文件、不启停） */
+async function loadSkills(): Promise<void> {
+  skillsLoading.value = true
+  try {
+    skills.value = await window.api.agent.skills(agentId.value)
+  } catch (error) {
+    skills.value = null
+    ElMessage.error(`读取 skills 失败：${(error as Error).message}`)
+  } finally {
+    skillsLoading.value = false
+  }
 }
 
 /** 模型 / 档位：从主进程读全量设置，再算一遍「真正会执行的启动命令」 */
@@ -362,6 +395,81 @@ onBeforeUnmount(() => {
           </div>
         </section>
       </div>
+
+      <section class="panel agent-skills">
+        <header class="panel__head agent-skills__head">
+          <h3 class="panel__title">
+            Skills
+            <span v-if="skills" class="text-muted agent-skills__count">
+              {{ skills.validCount }} 个可用<template v-if="skills.invalidCount">
+                · {{ skills.invalidCount }} 个有问题</template>
+            </span>
+          </h3>
+          <div class="agent-skills__actions">
+            <el-input
+              v-model="skillFilter"
+              size="small"
+              class="agent-skills__filter"
+              placeholder="过滤 skill"
+              clearable
+            />
+            <el-button size="small" :icon="Refresh" :loading="skillsLoading" @click="loadSkills">
+              刷新
+            </el-button>
+            <el-button
+              v-if="primarySkillRoot"
+              size="small"
+              :icon="FolderOpened"
+              @click="openDir(primarySkillRoot.path)"
+            >
+              打开目录
+            </el-button>
+          </div>
+        </header>
+        <div class="panel__body agent-skills__body">
+          <div class="agent-skills__roots">
+            <span
+              v-for="root in skills?.roots ?? []"
+              :key="root.path"
+              class="agent-skills__root"
+              :class="{ 'is-missing': !root.exists }"
+            >
+              <span class="dot" :class="root.exists ? 'is-on' : 'is-off'" />
+              <span class="mono">{{ root.path }}</span>
+              <span v-if="root.exists" class="text-muted">· {{ root.count }}</span>
+            </span>
+          </div>
+
+          <div v-if="filteredSkills.length" class="skills-list">
+            <div
+              v-for="skill in filteredSkills"
+              :key="skill.dir"
+              class="skill-row"
+              :class="{ 'is-invalid': !skill.valid }"
+              :title="skill.dir"
+            >
+              <div class="skill-row__title">
+                <span class="skill-row__name">{{ skill.name }}</span>
+                <span v-if="!skill.valid" class="skill-row__badge">无效</span>
+                <el-button link size="small" :icon="FolderOpened" @click="openDir(skill.dir)">
+                  打开
+                </el-button>
+              </div>
+              <p class="skill-row__desc">
+                {{ skill.description || skill.error || '（SKILL.md 里没有 description）' }}
+              </p>
+            </div>
+          </div>
+          <p v-else class="agent-hint">
+            <template v-if="skillsLoading">扫描中…</template>
+            <template v-else-if="skills?.skills.length">没有匹配的 skill。</template>
+            <template v-else>
+              这个目录下还没有 skill。把 skill 文件夹（含带 YAML frontmatter 的 SKILL.md）放进去，CLI
+              下次启动就会加载；这里只做展示，不会修改文件。
+            </template>
+          </p>
+        </div>
+      </section>
 
       <section class="panel agent-tuning">
         <header class="panel__head">
@@ -948,5 +1056,116 @@ onBeforeUnmount(() => {
 .agent-tuning .agent-hint code {
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+/* Skills */
+.agent-skills {
+  margin-top: 0;
+}
+
+.agent-skills__head {
+  gap: 10px;
+}
+
+.agent-skills__count {
+  margin-left: 6px;
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.agent-skills__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-skills__filter {
+  width: 160px;
+}
+
+.agent-skills__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agent-skills__roots {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.agent-skills__root {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-skills__root .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-skills__root.is-missing {
+  opacity: 0.55;
+}
+
+.skills-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
+  max-height: 330px;
+  overflow-y: auto;
+}
+
+.skill-row {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: var(--bg-subtle);
+}
+
+.skill-row.is-invalid {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+.skill-row__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.skill-row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.skill-row__badge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.skill-row__desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-tertiary);
 }
 </style>

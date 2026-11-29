@@ -24,6 +24,7 @@ import type {
   AgentLaunchResult,
   AgentRunResult,
   AgentRunSettings,
+  AgentSkillsSummary,
   DshCliStatus,
   AgentTask,
   AgentTaskInput,
@@ -313,6 +314,7 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.agent.saveSettings, id, settings),
     previewCommand: (id: string): Promise<AgentCommandPreview> =>
       ipcRenderer.invoke(IPC.agent.previewCommand, id),
+    skills: (id: string): Promise<AgentSkillsSummary> => ipcRenderer.invoke(IPC.agent.skills, id),
     runTask: (input: AgentRunInput): Promise<AgentRunResult> =>
       ipcRenderer.invoke(IPC.agent.runTask, input),
     dshCliStatus: (): Promise<DshCliStatus> => ipcRenderer.invoke(IPC.agent.dshCliStatus),

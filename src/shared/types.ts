@@ -759,6 +759,36 @@ export interface AgentTuning {
   hint: string
 }
 
+/** Agent 的 skill 目录里的一项（只读展示，不做启停） */
+export interface AgentSkillInfo {
+  /** 目录名 */
+  id: string
+  /** SKILL.md frontmatter 里的 name（缺失时退回目录名） */
+  name: string
+  description: string
+  /** skill 目录绝对路径 */
+  dir: string
+  /** SKILL.md 路径（缺失时为空） */
+  entry: string
+  valid: boolean
+  error?: string
+}
+
+export interface AgentSkillRoot {
+  path: string
+  exists: boolean
+  count: number
+}
+
+export interface AgentSkillsSummary {
+  agentId: string
+  roots: AgentSkillRoot[]
+  skills: AgentSkillInfo[]
+  validCount: number
+  invalidCount: number
+  scannedAt: string
+}
+
 /** 落库的每个 Agent 的运行设置；空字符串 = 用 CLI 自己的默认 */
 export interface AgentRunSettings {
   /** 渠道：'' = 用 CLI 自己的配置；claude 目前支持 'deepseek'（DeepSeek 的 Anthropic 兼容端点） */
@@ -822,6 +852,8 @@ export interface AgentApi {
   saveSettings(id: string, settings: AgentRunSettings): Promise<Record<string, AgentRunSettings>>
   /** 带上当前设置后真正会执行的启动命令（含参数） */
   previewCommand(id: string): Promise<AgentCommandPreview>
+  /** 扫描该 Agent 的 skills 目录（SKILL.md + frontmatter），只读 */
+  skills(id: string): Promise<AgentSkillsSummary>
   /** DSH CLI 凭据状态（API Key / 当前桌面会话 id） */
   dshCliStatus(): Promise<DshCliStatus>
   /** 写入 DSH CLI 使用的 DeepSeek API Key（自动备份 credentials 文件） */

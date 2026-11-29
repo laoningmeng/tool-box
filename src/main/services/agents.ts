@@ -14,6 +14,9 @@ import type {
   AgentRunInput,
   AgentRunResult,
   AgentRunSettings,
+  AgentSkillInfo,
+  AgentSkillRoot,
+  AgentSkillsSummary,
   AgentTuning,
   AgentTuningOption
 } from '../../shared/types'
@@ -36,6 +39,8 @@ interface AgentDefinition {
   processPatterns: string[]
   configCandidates: string[]
   installCandidates: string[]
+  /** skill 目录候选（CLI 启动时会从这里加载 SKILL.md） */
+  skillCandidates: string[]
   launchCommand: string
   docs?: string
 }
@@ -61,6 +66,7 @@ const DEFINITIONS: AgentDefinition[] = [
       path.join(LOCALAPPDATA, 'Programs', 'DeepSeek Harness'),
       path.join(APPDATA, 'DeepSeek Harness')
     ],
+    skillCandidates: [path.join(HOME, '.dsh', 'skills'), path.join(HOME, '.agents', 'skills')],
     launchCommand: 'dsh'
   },
   {
@@ -75,6 +81,7 @@ const DEFINITIONS: AgentDefinition[] = [
       path.join(LOCALAPPDATA, 'Programs', 'OpenAI Codex'),
       'C:\\Program Files\\WindowsApps'
     ],
+    skillCandidates: [path.join(HOME, '.codex', 'skills'), path.join(HOME, '.agents', 'skills')],
     launchCommand: 'codex'
   },
   {
@@ -89,6 +96,7 @@ const DEFINITIONS: AgentDefinition[] = [
       path.join(HOME, '.local', 'bin'),
       path.join(APPDATA, 'npm', 'node_modules', '@anthropic-ai', 'claude-code')
     ],
+    skillCandidates: [path.join(HOME, '.claude', 'skills')],
     launchCommand: 'claude'
   },
   {
@@ -109,6 +117,10 @@ const DEFINITIONS: AgentDefinition[] = [
       path.join(HOME, '.bun', 'install', 'global', 'node_modules', 'opencode-ai'),
       'D:\\software\\opencode'
     ],
+    skillCandidates: [
+      path.join(HOME, '.config', 'opencode', 'skills'),
+      path.join(HOME, '.opencode', 'skills')
+    ],
     launchCommand: 'opencode'
   },
   {
@@ -124,6 +136,7 @@ const DEFINITIONS: AgentDefinition[] = [
       'D:\\software\\zcode',
       'D:\\software\\ZCode'
     ],
+    skillCandidates: [path.join(HOME, '.zcode', 'skills')],
     launchCommand: 'zcode'
   }
 ]
@@ -547,6 +560,136 @@ export async function listAgents(): Promise<AgentInfo[]> {
     })
   }
   return list
+}
+
+/* ------------------------------- Skills ---------------------------------- */
+
+/** 解析 SKILL.md 的 YAML frontmatter（只取 name / description，支持 > 与 | 折行） */
+function parseSkillFrontmatter(text: string): { name: string; description: string } | null {
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  const match = /^---\n([\s\S]*?)\n---/.exec(normalized)
+  if (!match) return null
+  const result = { name: '', description: '' }
+  const lines = match[1].split('\n')
+  for (let index = 0; index < lines.length; index += 1) {
+    const kv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(lines[index])
+    if (!kv) continue
+    const key = kv[1]
+    let value = kv[2].trim()
+    if (/^[>|][+-]?$/.test(value)) {
+      const parts: string[] = []
+      for (let next = index + 1; next < lines.length; next += 1) {
+        if (!lines[next].trim()) break
+        if (!/^\s+/.test(lines[next])) break
+        parts.push(lines[next].trim())
+        index = next
+      }
+      value = parts.join(' ')
+    } else {
+      value = value.replace(/^["']|["']$/g, '')
+    }
+    if (key === 'name' && !result.name) result.name = value
+    if (key === 'description' && !result.description) result.description = value
+  }
+  return result
+}
+
+function readSkillDir(dir: string, folderName: string): AgentSkillInfo {
+  const entry = path.join(dir, 'SKILL.md')
+  const base: AgentSkillInfo = {
+    id: folderName,
+    name: folderName,
+    description: '',
+    dir,
+    entry: '',
+    valid: false
+  }
+  let exists = false
+  try {
+    exists = fs.existsSync(entry)
+  } catch {
+    exists = false
+  }
+  if (!exists) return { ...base, error: '缺少 SKILL.md' }
+  try {
+    const text = fs.readFileSync(entry, 'utf-8').slice(0, 8000)
+    const frontmatter = parseSkillFrontmatter(text)
+    if (!frontmatter) {
+      return { ...base, entry, error: '缺少 YAML frontmatter（--- ... ---），CLI 加载会报错' }
+    }
+    return {
+      ...base,
+      entry,
+      valid: true,
+      name: frontmatter.name || folderName,
+      description: frontmatter.description
+    }
+  } catch (error) {
+    return { ...base, entry, error: (error as Error).message }
+  }
+}
+
+/** 扫描该 Agent 的 skills 目录：只读，不启停、不修改 */
+export async function listAgentSkills(agentId: string): Promise<AgentSkillsSummary> {
+  const definition = DEFINITIONS.find((item) => item.id === agentId)
+  if (!definition) throw new Error(`未知 Agent：${agentId}`)
+
+  const roots: AgentSkillRoot[] = definition.skillCandidates.map((dir) => {
+    let exists = false
+    try {
+      exists = fs.existsSync(dir) && fs.statSync(dir).isDirectory()
+    } catch {
+      exists = false
+    }
+    return { path: dir, exists, count: 0 }
+  })
+
+  const skills: AgentSkillInfo[] = []
+  const seen = new Set<string>()
+  for (const root of roots) {
+    if (!root.exists) continue
+    let entries: fs.Dirent[] = []
+    try {
+      entries = fs.readdirSync(root.path, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      const dir = path.join(root.path, entry.name)
+      // 很多 skill 是用 junction / 符号链接挂进来的（cc-switch、bailian 安装器都这么干），
+      // Dirent.isDirectory() 对链接返回 false，必须 statSync 跟进去判断
+      let stats: fs.Stats
+      try {
+        stats = fs.statSync(dir)
+      } catch {
+        continue
+      }
+      if (!stats.isDirectory()) continue
+      // 去重按真实路径：同一份 skill 被链到多个目录时只算一次
+      let key = dir.toLowerCase()
+      try {
+        key = fs.realpathSync(dir).toLowerCase()
+      } catch {
+        /* 链接失效时退回路径本身 */
+      }
+      if (seen.has(key)) continue
+      seen.add(key)
+      skills.push(readSkillDir(dir, entry.name))
+      root.count += 1
+    }
+  }
+
+  skills.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  const validCount = skills.filter((item) => item.valid).length
+  return {
+    agentId,
+    roots,
+    skills,
+    validCount,
+    invalidCount: skills.length - validCount,
+    scannedAt: new Date().toISOString()
+  }
 }
 
 export async function openAgentDir(target: string): Promise<{ ok: boolean; message?: string }> {

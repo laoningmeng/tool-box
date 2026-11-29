@@ -123,7 +123,8 @@ export const IPC = {
     launch: 'agent:launch',
     settings: 'agent:settings',
     saveSettings: 'agent:save-settings',
-    previewCommand: 'agent:preview-command'
+    previewCommand: 'agent:preview-command',
+    skills: 'agent:skills'
   },
   spineWorkbench: {
     status: 'spine-workbench:status',
