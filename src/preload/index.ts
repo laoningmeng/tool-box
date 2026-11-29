@@ -20,6 +20,7 @@ import type {
   ModelAction,
   ModelActionInput,
   AgentInfo,
+  AgentCommandPreview,
   AgentLaunchResult,
   AgentRunResult,
   AgentRunSettings,
@@ -310,7 +311,7 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.agent.settings),
     saveSettings: (id: string, settings: AgentRunSettings): Promise<Record<string, AgentRunSettings>> =>
       ipcRenderer.invoke(IPC.agent.saveSettings, id, settings),
-    previewCommand: (id: string): Promise<string> =>
+    previewCommand: (id: string): Promise<AgentCommandPreview> =>
       ipcRenderer.invoke(IPC.agent.previewCommand, id),
     runTask: (input: AgentRunInput): Promise<AgentRunResult> =>
       ipcRenderer.invoke(IPC.agent.runTask, input),

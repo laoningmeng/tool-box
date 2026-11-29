@@ -1,4 +1,5 @@
 import type {
+  AgentRunSettings,
   AppSettings,
   ComfyWorkflow,
   LocalModelConfigStored,
@@ -55,6 +56,15 @@ export const defaultLocalModelConfig: LocalModelConfigStored = {
     device: 'auto',
     maxNewTokens: 4096
   }
+}
+
+/**
+ * Agent 的默认运行设置（模型 / 档位）。
+ * 只给「有明确偏好」的 Agent 写默认值；没写到的表示用 CLI 自己的默认。
+ * OpenCode：默认 Opus 5.5 + Low 档位（档位会以 #low 接在模型后面）。
+ */
+export const defaultAgentSettings: Record<string, AgentRunSettings> = {
+  opencode: { model: 'opencode/claude-opus-5-5', effort: 'low' }
 }
 
 /** 示例数据：用于占位，接入真实业务时删掉或改造成导入功能 */

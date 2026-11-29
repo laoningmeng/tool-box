@@ -7,6 +7,7 @@ import { log } from '../logger'
 import { getLlmApiKeyPlain } from './llm'
 import { getAgentSettings, saveAgentSettings } from '../store'
 import type {
+  AgentCommandPreview,
   AgentInfo,
   AgentLaunchResult,
   AgentRunInput,
@@ -250,11 +251,29 @@ const EFFORTS_CLAUDE: AgentTuningOption[] = [
   { value: 'max', label: '最大 · 最慢最稳' }
 ]
 
+/** OpenCode 的档位就是模型后面 `#variant`，名字与它自己 TUI 里一致 */
+const EFFORTS_OPENCODE: AgentTuningOption[] = [
+  { value: 'low', label: 'Low · 低' },
+  { value: 'medium', label: 'Medium · 中' },
+  { value: 'high', label: 'High · 高' },
+  { value: 'xhigh', label: 'Xhigh · 极高' },
+  { value: 'max', label: 'Max · 最大' }
+]
+
 /** 各 CLI 的常见模型候选；真正的「默认值」从它自己的配置里读 */
 const MODEL_PRESETS: Record<string, string[]> = {
   codex: ['gpt-5.1-codex-max', 'gpt-5.1-codex', 'gpt-5.1', 'gpt-5-codex', 'deepseek-flash'],
   claude: ['opus', 'sonnet', 'haiku'],
-  opencode: ['anthropic/claude-sonnet-4', 'openai/gpt-5.1', 'deepseek/deepseek-chat'],
+  opencode: [
+    'opencode/claude-opus-5-5',
+    'opencode/claude-sonnet-5-5',
+    'opencode/claude-haiku-5-5',
+    'opencode/gpt-6-luna',
+    'opencode/gpt-6-astra',
+    'opencode/deepseek-v4-pro',
+    'opencode/gemini-4-neon',
+    'opencode/glm-5.3'
+  ],
   dsh: [],
   zcode: []
 }
@@ -329,11 +348,11 @@ function agentTuning(id: string): AgentTuning {
     case 'opencode':
       return {
         modelSupported: true,
-        effortSupported: false,
+        effortSupported: true,
         models,
-        efforts: [],
+        efforts: EFFORTS_OPENCODE,
         detectedModel,
-        hint: '模型格式 provider/model，#variant 可以直接写在模型里'
+        hint: 'TUI 里用 /models 选择；这里的设置用于后台任务（opencode run），档位以 #low 追加'
       }
     case 'dsh':
       return {
@@ -356,8 +375,16 @@ function agentTuning(id: string): AgentTuning {
   }
 }
 
-/** 把设置翻译成 CLI 参数（各 Agent 的 flag 不同，集中在这里维护） */
-function buildAgentArgs(id: string, settings: AgentRunSettings): string[] {
+/**
+ * 把设置翻译成 CLI 参数（各 Agent 的 flag 不同，集中在这里维护）。
+ * mode='interactive' 是 TUI 启动，mode='exec' 是一次性后台任务：
+ * OpenCode 的 TUI 不接受 --model（会直接打印帮助退出），只有 run 子命令支持。
+ */
+function buildAgentArgs(
+  id: string,
+  settings: AgentRunSettings,
+  mode: 'interactive' | 'exec'
+): string[] {
   const model = (settings.model ?? '').trim()
   const effort = (settings.effort ?? '').trim()
   switch (id) {
@@ -373,8 +400,13 @@ function buildAgentArgs(id: string, settings: AgentRunSettings): string[] {
       if (effort) args.push('--effort', effort)
       return args
     }
-    case 'opencode':
-      return model ? ['--model', model] : []
+    case 'opencode': {
+      if (mode !== 'exec' || !model) return []
+      // OpenCode 的档位写在模型里：provider/model#variant
+      const [base, inlineVariant] = model.split('#')
+      const variant = effort || inlineVariant || ''
+      return ['--model', variant ? `${base}#${variant}` : base]
+    }
     default:
       return []
   }
@@ -388,12 +420,17 @@ function quoteArg(value: string): string {
   return /[\s"]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value
 }
 
-/** 页面展示 / 复制用：带参数的启动命令（不含完整安装路径） */
-export function previewAgentCommand(id: string): string {
+/** 页面展示 / 复制用：交互式启动命令 + 后台任务命令 */
+export function previewAgentCommand(id: string): AgentCommandPreview {
   const definition = DEFINITIONS.find((item) => item.id === id)
-  if (!definition) return ''
-  const args = buildAgentArgs(id, settingOf(id))
-  return [definition.launchCommand, ...args.map(quoteArg)].join(' ')
+  if (!definition) return { launch: '', exec: '' }
+  const settings = settingOf(id)
+  const launchArgs = buildAgentArgs(id, settings, 'interactive')
+  const execArgs = [...(RUN_ARGS[id] ?? []), ...buildAgentArgs(id, settings, 'exec')]
+  return {
+    launch: [definition.launchCommand, ...launchArgs.map(quoteArg)].join(' '),
+    exec: [definition.launchCommand, ...execArgs.map(quoteArg)].join(' ') + ' "<prompt>"'
+  }
 }
 
 export function listAgentSettings(): Record<string, AgentRunSettings> {
@@ -641,7 +678,7 @@ export function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
     }
     const runArgs = [...launcher.prefixArgs, ...(RUN_ARGS[definition.id] ?? ['--help'])]
     // 模型 / 档位：各 CLI 的 flag 不同，统一由 buildAgentArgs 翻译
-    runArgs.push(...buildAgentArgs(definition.id, settingOf(definition.id)))
+    runArgs.push(...buildAgentArgs(definition.id, settingOf(definition.id), 'exec'))
     // dsh：如果本应用运行在某个 DSH 桌面会话里，把任务追加进那个会话（推送给正在运行的桌面会话执行）
     // 只有桌面版自带的新版 CLI 才能读取新版会话事件；PATH 里的旧版会拒绝
     if (definition.id === 'dsh' && launcher.bundled && process.env.DSH_SESSION_ID) {
@@ -719,7 +756,7 @@ export async function launchAgent(id: string): Promise<AgentLaunchResult> {
   if (!cli) {
     return { ok: false, message: `没有在 PATH 里找到 ${definition.cliNames[0]}，可在系统终端里手动启动` }
   }
-  const args = buildAgentArgs(id, settingOf(id))
+  const args = buildAgentArgs(id, settingOf(id), 'interactive')
   const argText = args.map((item) => `"${item}"`).join(' ')
   const lowerCli = cli.path.toLowerCase()
   const command = lowerCli.endsWith('.ps1')

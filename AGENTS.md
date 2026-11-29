@@ -54,5 +54,6 @@ npm run setup:ocr  # 本地大模型推理依赖（torch/transformers，装在 r
 ## Agent 管理（模型 / 档位）
 
 - 设置存在 `database.json` 的 `agentSettings`（键是 agent id，字段 `model` / `effort`，空串 = CLI 默认）
-- 各 CLI 的 flag 差异集中在 `src/main/services/agents.ts` 的 `buildAgentArgs`：codex 用 `-m` + `-c model_reasoning_effort=`，claude 用 `--model` + `--effort`，opencode 用 `--model`
+- 各 CLI 的 flag 差异集中在 `src/main/services/agents.ts` 的 `buildAgentArgs`（分 `interactive` / `exec` 两种模式）：codex 用 `-m` + `-c model_reasoning_effort=`，claude 用 `--model` + `--effort`，opencode 只在 `run` 子命令用 `--model provider/model#variant`（TUI 不接受 `--model`，传了会直接打印帮助退出）
 - 「启动 CLI」「复制启动命令」和后台派发任务都会带上这些参数；新增 Agent 时同时补 `DEFINITIONS`、`agentTuning`、`buildAgentArgs` 和前端 `AGENT_META`
+- 默认值写在 `src/shared/seed.ts` 的 `defaultAgentSettings`（目前只有 OpenCode：Opus 5.5 + Low），老库启动时按 id 合并、库里已有的以库里为准

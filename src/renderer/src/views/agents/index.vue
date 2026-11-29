@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, FolderOpened, Key, Refresh, VideoPlay } from '@element-plus/icons-vue'
-import type { AgentInfo, AgentRunSettings, AgentTask, DshCliStatus } from '@shared/types'
+import type { AgentCommandPreview, AgentInfo, AgentRunSettings, AgentTask, DshCliStatus } from '@shared/types'
 
 /** Agent 管理：检测本机的 DeepSeek Harness / Codex / ZCode，查看路径与进程，可打开目录、启动 CLI */
 const route = useRoute()
@@ -26,7 +26,7 @@ const dshKeyInput = ref('')
 const dshKeySaving = ref(false)
 /** 每个 Agent 的模型 / 档位设置，键是 agent id */
 const agentSettings = ref<Record<string, AgentRunSettings>>({})
-const previewCommand = ref('')
+const preview = ref<AgentCommandPreview>({ launch: '', exec: '' })
 const savingTuning = ref(false)
 let taskTimer: number | null = null
 
@@ -132,9 +132,9 @@ async function loadAgentSettings(): Promise<void> {
 
 async function loadPreviewCommand(): Promise<void> {
   try {
-    previewCommand.value = await window.api.agent.previewCommand(agentId.value)
+    preview.value = await window.api.agent.previewCommand(agentId.value)
   } catch {
-    previewCommand.value = ''
+    preview.value = { launch: '', exec: '' }
   }
 }
 
@@ -145,7 +145,7 @@ async function saveTuning(patch: Partial<AgentRunSettings>): Promise<void> {
     agentSettings.value = await window.api.agent.saveSettings(agentId.value, next)
     await loadPreviewCommand()
     ElMessage.success(
-      next.model || next.effort ? `已保存：${previewCommand.value}` : '已恢复为 CLI 默认'
+      next.model || next.effort ? `已保存：${preview.value.launch}` : '已恢复为 CLI 默认'
     )
   } catch (error) {
     ElMessage.error(`保存失败：${(error as Error).message}`)
@@ -187,7 +187,7 @@ async function launch(): Promise<void> {
 
 async function copyCommand(): Promise<void> {
   const command =
-    previewCommand.value ||
+    preview.value.launch ||
     (primaryCli.value?.found ? primaryCli.value.command : '') ||
     agent.value?.launchCommand ||
     ''
@@ -421,7 +421,11 @@ onBeforeUnmount(() => {
           </div>
 
           <p class="agent-hint">
-            启动命令预览：<code class="mono">{{ previewCommand || '—' }}</code>
+            启动命令预览：<code class="mono">{{ preview.launch || '—' }}</code>
+          </p>
+          <p v-if="preview.exec && preview.exec !== preview.launch" class="agent-hint">
+            后台任务命令：<code class="mono">{{ preview.exec }}</code>
+            <span class="text-muted">（流程派发 / 一次性任务用这个）</span>
           </p>
         </div>
       </section>

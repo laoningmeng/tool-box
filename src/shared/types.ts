@@ -762,6 +762,16 @@ export interface AgentRunSettings {
   effort: string
 }
 
+/**
+ * 启动命令预览：
+ * launch = 交互式 TUI（「启动 CLI」用），exec = 后台一次性任务（流程派发用）。
+ * 两者参数不一定相同：OpenCode 的 TUI 不接受 --model，只有 run 子命令支持。
+ */
+export interface AgentCommandPreview {
+  launch: string
+  exec: string
+}
+
 export interface AgentLaunchResult {
   ok: boolean
   message?: string
@@ -804,7 +814,7 @@ export interface AgentApi {
   /** 保存某个 Agent 的模型 / 档位，返回最新全量设置 */
   saveSettings(id: string, settings: AgentRunSettings): Promise<Record<string, AgentRunSettings>>
   /** 带上当前设置后真正会执行的启动命令（含参数） */
-  previewCommand(id: string): Promise<string>
+  previewCommand(id: string): Promise<AgentCommandPreview>
   /** DSH CLI 凭据状态（API Key / 当前桌面会话 id） */
   dshCliStatus(): Promise<DshCliStatus>
   /** 写入 DSH CLI 使用的 DeepSeek API Key（自动备份 credentials 文件） */

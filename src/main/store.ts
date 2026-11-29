@@ -17,6 +17,7 @@ import type {
   ResourceItem
 } from '../shared/types'
 import {
+  defaultAgentSettings,
   defaultLocalModelConfig,
   defaultModelConfig,
   defaultSettings,
@@ -143,7 +144,9 @@ function seedDatabase(): Database {
     localModelConfig: {
       xiaomiOcr: { ...defaultLocalModelConfig.xiaomiOcr }
     },
-    agentSettings: {},
+    agentSettings: Object.fromEntries(
+      Object.entries(defaultAgentSettings).map(([id, value]) => [id, { ...value }])
+    ),
     deletedBuiltinIds: [],
     media: [],
     deletedMediaKeys: [],
@@ -220,10 +223,15 @@ function mergeDefaults(raw: Partial<Database>): Database {
         ...(raw.localModelConfig?.xiaomiOcr ?? {})
       }
     },
-    agentSettings:
-      raw.agentSettings && typeof raw.agentSettings === 'object'
+    agentSettings: {
+      // 老库补上默认值；库里已有同 id 的以库里为准（用户清空后不会被默认值盖回来）
+      ...Object.fromEntries(
+        Object.entries(defaultAgentSettings).map(([id, value]) => [id, { ...value }])
+      ),
+      ...(raw.agentSettings && typeof raw.agentSettings === 'object'
         ? (raw.agentSettings as Record<string, AgentRunSettings>)
-        : {},
+        : {})
+    },
     deletedBuiltinIds: Array.isArray(raw.deletedBuiltinIds) ? raw.deletedBuiltinIds : [],
     media: Array.isArray(raw.media) ? (raw.media as MediaItem[]) : [],
     deletedMediaKeys: Array.isArray(raw.deletedMediaKeys) ? raw.deletedMediaKeys : [],
