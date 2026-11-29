@@ -150,4 +150,19 @@ router.afterEach((to) => {
   document.title = title ? `${title} · 穷哥们的工具箱` : '穷哥们的工具箱'
 })
 
+/**
+ * 懒加载页面用的是带 hash 的 chunk 文件名：重新构建后旧文件就被删了，
+ * 已经打开着的窗口再点菜单会「Failed to fetch dynamically imported module」，右侧页面切不过去。
+ * 这里遇到这种错误整页重载一次即可自愈；15 秒内只重载一次，避免 chunk 真的缺失时无限刷新。
+ */
+const CHUNK_RELOAD_KEY = 'app:chunk-reload-at'
+router.onError((error) => {
+  const message = String((error as Error)?.message ?? error)
+  if (!/dynamically imported module|Importing a module script failed/i.test(message)) return
+  const last = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) ?? 0)
+  if (Date.now() - last < 15_000) return
+  sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()))
+  window.location.reload()
+})
+
 export default router
