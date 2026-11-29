@@ -2,13 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ArrowDown,
+  ArrowRight,
   Film,
   Box,
   Collection,
   Connection,
   Cpu,
   DataBoard,
-  Expand,
   FolderOpened,
   Grid,
   MagicStick,
@@ -116,6 +117,22 @@ function navigate(path: string): void {
   if (activePath.value !== path) void router.push(path)
 }
 
+/**
+ * 一级菜单带二级时：点标题 = 展开并进第一个二级页（点了就要切页面），
+ * 收起/展开交给右侧小箭头，避免「点了没反应」。
+ */
+function handleItemClick(item: NavItem): void {
+  if (!item.children?.length) {
+    navigate(item.path)
+    return
+  }
+  if (!expanded.value.includes(item.path)) {
+    expanded.value = [...expanded.value, item.path]
+  }
+  const first = item.children[0]
+  if (first) navigate(first.path)
+}
+
 watch(
   activePath,
   (path) => {
@@ -138,14 +155,23 @@ watch(
       <template v-for="item in navItems" :key="item.path">
         <div
           class="nav-item"
-          :class="{ 'is-active': isActive(item.path) && !item.children }"
-          @click="item.children?.length ? toggleGroup(item) : navigate(item.path)"
+          :class="{
+            'is-active': isActive(item.path) && !item.children,
+            'is-section-active': Boolean(item.children?.length) && isActive(item.path)
+          }"
+          @click="handleItemClick(item)"
         >
           <el-icon class="nav-item__icon"><component :is="item.icon" /></el-icon>
           <span v-if="!collapsed" class="nav-item__title">{{ item.title }}</span>
-          <el-icon v-if="!collapsed && item.children?.length" class="nav-item__arrow">
-            <component :is="groupOpen(item) ? Expand : Expand" />
-          </el-icon>
+          <button
+            v-if="!collapsed && item.children?.length"
+            class="nav-item__arrow"
+            type="button"
+            :title="groupOpen(item) ? '收起' : '展开'"
+            @click.stop="toggleGroup(item)"
+          >
+            <el-icon><component :is="groupOpen(item) ? ArrowDown : ArrowRight" /></el-icon>
+          </button>
         </div>
         <template v-if="item.children?.length && !collapsed && groupOpen(item)">
           <div
@@ -219,6 +245,11 @@ watch(
   color: var(--sidebar-text-active);
 }
 
+/* 当前页在某个二级菜单下时，父级只提亮文字，避免和选中项抢视觉 */
+.nav-item.is-section-active {
+  color: var(--sidebar-text-active);
+}
+
 .nav-item__icon {
   font-size: 16px;
   flex: none;
@@ -231,8 +262,25 @@ watch(
 }
 
 .nav-item__arrow {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
   font-size: 11px;
-  opacity: 0.6;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: background var(--dur-fast) linear, opacity var(--dur-fast) linear;
+}
+
+.nav-item__arrow:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .nav-sub {
