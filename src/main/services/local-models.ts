@@ -164,8 +164,13 @@ export async function fillXiaomiOcrFiles(): Promise<LocalModelFillResult> {
 export async function inferXiaomiOcr(input: XiaomiOcrInferInput): Promise<XiaomiOcrInferResult> {
   const { xiaomiOcr } = getLocalModelConfig()
   const imagePath = String(input?.imagePath ?? '').trim()
-  if (!imagePath) throw new Error('请先选择要识别的图片')
-  if (!fs.existsSync(imagePath)) throw new Error(`图片不存在：${imagePath}`)
+  const imageBase64 = String(input?.imageBase64 ?? '').trim()
+  // 本地路径优先（后端直接读文件，不用搬 base64）；否则必须给 base64（媒体库 / 远程图）
+  if (imagePath) {
+    if (!fs.existsSync(imagePath)) throw new Error(`图片不存在：${imagePath}`)
+  } else if (!imageBase64) {
+    throw new Error('请先选择要识别的图片')
+  }
 
   const payload = await pythonRunner.request<{ ok: boolean; item: XiaomiOcrInferResult }>({
     method: 'POST',
@@ -174,6 +179,7 @@ export async function inferXiaomiOcr(input: XiaomiOcrInferInput): Promise<Xiaomi
       modelDir: xiaomiOcr.modelDir,
       device: xiaomiOcr.device,
       imagePath,
+      imageBase64,
       preset: input.preset ?? '',
       prompt: input.prompt ?? '',
       maxNewTokens: input.maxNewTokens ?? xiaomiOcr.maxNewTokens,

@@ -167,6 +167,24 @@ const NODE_DEFS: NodeDef[] = [
     defaults: { model: 'deepseek-chat', system: '', task: '', temperature: 0.7 }
   },
   {
+    type: 'ocr',
+    label: 'OCR 识别',
+    color: '#16a34a',
+    desc: '调用本地 Xiaomi-OCR 识别图片里的文字 / 表格 / 公式',
+    group: '集成',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: {
+      imageKind: 'file',
+      imageRef: '',
+      imageName: '',
+      ocrPreset: 'document',
+      ocrPrompt: '',
+      ocrMaxTokens: 4096,
+      ocrOutputDir: '',
+      ocrOutputPrefix: 'ocr'
+    }
+  },
+  {
     type: 'subflow',
     label: '子流程',
     color: '#a855f7',
@@ -349,6 +367,25 @@ let unsubscribeWebhook: (() => void) | null = null
 const batchImagePaths = ref<Record<string, string[]>>({})
 const imageSaveResults = ref<Record<string, { paths: string[]; dir: string }>>({})
 const imageSavePreviews = ref<Record<string, string[]>>({})
+/** OCR 节点识别结果：节点 id → 汇总文本 + 每张图的明细 */
+const ocrResults = ref<
+  Record<
+    string,
+    {
+      text: string
+      dir: string
+      savedPath: string
+      totalMs: number
+      device: string
+      items: Array<{ name: string; text: string; elapsedMs: number; tokens: number }>
+    }
+  >
+>({})
+/** OCR 任务预设（从本地模型后端拉，避免前端再抄一份提示词） */
+const ocrPresets = ref<Array<{ key: string; label: string; prompt: string }>>([])
+const ocrRuntimeState = ref('')
+const ocrRunningNodeId = ref('')
+const MAX_OCR_IMAGES = 8
 const savePreviewVisible = ref(false)
 const savePreviewNodeId = ref('')
 const savePreviewIndex = ref(0)
@@ -1119,6 +1156,23 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
         title: config.model || 'deepseek-chat',
         sub: config.task || '（没有提示词）'
       }
+    case 'ocr': {
+      const result = ocrResults.value[node.id]
+      const label = ocrPresetLabel(config.ocrPreset)
+      if (result) {
+        return {
+          title: `已识别 ${result.items.length} 张 · ${result.text.length} 字`,
+          sub: `${label} · ${Math.round(result.totalMs)}ms`
+        }
+      }
+      return {
+        title: label,
+        sub:
+          ocrRunningNodeId.value === node.id
+            ? '识别中…'
+            : config.imageName || config.imageRef || '（未选图片，可接上游图片节点）'
+      }
+    }
     case 'comfy': {
       const inputs = config.useUpstreamImages === false ? 0 : imageInputNodes(node).length
       return {
@@ -2075,6 +2129,246 @@ async function runLlmNode(node: GameFlowNode): Promise<void> {
   }
 }
 
+/* ------------------------------- OCR 节点 -------------------------------- */
+
+/** 后端没起来时的兜底标签（提示词仍由后端提供，这里只用于显示） */
+const OCR_PRESET_FALLBACK: Array<{ key: string; label: string }> = [
+  { key: 'document', label: '整页解析（Markdown）' },
+  { key: 'text', label: '纯文本转写' },
+  { key: 'table', label: '表格转 OTSL' },
+  { key: 'formula', label: '公式转 LaTeX' },
+  { key: 'kie', label: '关键信息抽取（JSON）' }
+]
+
+function ocrPresetLabel(key?: string): string {
+  const target = key || 'document'
+  return (
+    ocrPresets.value.find((item) => item.key === target)?.label ??
+    OCR_PRESET_FALLBACK.find((item) => item.key === target)?.label ??
+    '整页解析'
+  )
+}
+
+/** 预设列表与模型状态从本地大模型后端取，避免提示词在前端再抄一份 */
+async function refreshOcrPresets(): Promise<void> {
+  try {
+    const status = await window.api.localModel.status(false)
+    ocrPresets.value = status.presets
+    ocrRuntimeState.value = status.runtime.state
+  } catch {
+    ocrPresets.value = []
+  }
+}
+
+function applyOcrPreset(node: GameFlowNode, key: string): void {
+  node.config.ocrPreset = key
+  const preset = ocrPresets.value.find((item) => item.key === key)
+  if (preset) node.config.ocrPrompt = preset.prompt
+  markDirty()
+}
+
+async function pickOcrOutputDir(): Promise<void> {
+  const node = selectedNode.value
+  if (!node) return
+  const picked = await window.api.system.pickDirectory()
+  if (picked) {
+    node.config.ocrOutputDir = picked
+    markDirty()
+  }
+}
+
+function fileBaseName(target: string): string {
+  return target.split(/[\\/]/).pop() ?? target
+}
+
+/** 汇总 OCR 的输入图：优先用上游图片节点，其次用节点自己选的图 */
+async function ocrImageSources(
+  node: GameFlowNode,
+  ctx?: RunContext
+): Promise<Array<{ name: string; path?: string; base64?: string }>> {
+  const sources: Array<{ name: string; path?: string; base64?: string }> = []
+  const push = (item: { name: string; path?: string; base64?: string }): void => {
+    if (sources.length < MAX_OCR_IMAGES) sources.push(item)
+  }
+
+  for (const source of incomingNodes(node, undefined, ctx)) {
+    if (source.type === 'image') {
+      const kind = source.config.imageKind ?? 'media'
+      const ref = (source.config.imageRef ?? '').trim()
+      if (!ref) continue
+      if (kind === 'file') {
+        push({ name: source.config.imageName || fileBaseName(ref), path: ref })
+        continue
+      }
+      const resolved = await window.api.gameDev.resolveImage({ kind, ref })
+      if (resolved.ok && resolved.dataUrl) {
+        push({ name: resolved.name || source.config.imageName || fileBaseName(ref), base64: resolved.dataUrl })
+      } else {
+        runLog.value.push(`  ! 上游图片读不出来：${ref}（${resolved.error ?? '未知原因'}）`)
+      }
+      continue
+    }
+    if (source.type === 'frames') {
+      for (const framePath of framesResults.value[source.id]?.files ?? []) {
+        push({ name: fileBaseName(framePath), path: framePath })
+      }
+      continue
+    }
+    if (source.type === 'imagesave') {
+      for (const imagePath of imageSaveResults.value[source.id]?.paths ?? []) {
+        push({ name: fileBaseName(imagePath), path: imagePath })
+      }
+      continue
+    }
+    if (source.type === 'batchcomfy') {
+      for (const imagePath of batchImagePaths.value[source.id] ?? []) {
+        push({ name: fileBaseName(imagePath), path: imagePath })
+      }
+    }
+  }
+
+  if (sources.length) return sources
+
+  // 没有上游：用节点自己选的图片
+  const kind = node.config.imageKind ?? 'file'
+  const ref = (node.config.imageRef ?? '').trim()
+  if (!ref) return sources
+  if (kind === 'file') {
+    sources.push({ name: node.config.imageName || fileBaseName(ref), path: ref })
+    return sources
+  }
+  const resolved = await window.api.gameDev.resolveImage({ kind, ref })
+  if (resolved.ok && resolved.dataUrl) {
+    sources.push({ name: resolved.name || fileBaseName(ref), base64: resolved.dataUrl })
+  }
+  return sources
+}
+
+async function runOcrNode(node: GameFlowNode, ctx?: RunContext): Promise<void> {
+  const preset = node.config.ocrPreset || 'document'
+  const prompt = (node.config.ocrPrompt ?? '').trim()
+  const maxTokens = Math.min(16384, Math.max(128, node.config.ocrMaxTokens ?? 4096))
+  const sources = await ocrImageSources(node, ctx)
+  if (!sources.length) {
+    runLog.value.push('  ✗ OCR：没有图片（连「图片加载 / 抽帧 / 批量处理 / 图片保存」节点，或在右侧自己选一张）')
+    return
+  }
+
+  runLog.value.push(`  · ${sources.length} 张图 · 任务「${ocrPresetLabel(preset)}」· 最多 ${maxTokens} token`)
+  if (ocrRuntimeState.value !== 'ready') {
+    runLog.value.push('  · 模型还没加载，首次会自动加载（约 6-10 秒）')
+  }
+
+  ocrRunningNodeId.value = node.id
+  const startedAt = performance.now()
+  const items: Array<{ name: string; text: string; elapsedMs: number; tokens: number }> = []
+  const failures: string[] = []
+  let device = ''
+
+  for (const [index, source] of sources.entries()) {
+    runLog.value.push(`  → [${index + 1}/${sources.length}] ${source.name}`)
+    try {
+      const result = await window.api.localModel.infer({
+        imagePath: source.path ?? '',
+        imageBase64: source.base64 ?? '',
+        preset,
+        prompt,
+        maxNewTokens: maxTokens,
+        autoLoad: true
+      })
+      device = result.device
+      ocrRuntimeState.value = 'ready'
+      items.push({
+        name: source.name,
+        text: result.text,
+        elapsedMs: result.elapsedMs,
+        tokens: result.outputTokens
+      })
+      const preview = result.text.replace(/\s+/g, ' ').slice(0, 80)
+      runLog.value.push(
+        `    ✓ ${result.outputTokens} token · ${(result.elapsedMs / 1000).toFixed(1)}s：${preview}${result.text.length > 80 ? '…' : ''}`
+      )
+    } catch (error) {
+      const message = (error as Error).message
+      failures.push(`${source.name}：${message}`)
+      runLog.value.push(`    ✗ ${message}`)
+    }
+  }
+
+  const totalMs = performance.now() - startedAt
+  ocrRunningNodeId.value = ''
+  if (!items.length) {
+    runLog.value.push(`  ✗ OCR 全部失败${failures.length ? `：${failures[0]}` : ''}`)
+    return
+  }
+
+  const text =
+    items.length === 1
+      ? items[0].text
+      : items.map((item) => `## ${item.name}\n\n${item.text}`).join('\n\n---\n\n')
+
+  const dir = (node.config.ocrOutputDir ?? '').trim()
+  let savedPath = ''
+  if (dir) {
+    const prefix = (node.config.ocrOutputPrefix || 'ocr').replace(/[\\/:*?"<>|]/g, '_')
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+    const saved = await window.api.gameDev.saveTextTo({
+      content: text,
+      dir,
+      fileName: `${prefix}-${stamp}.md`
+    })
+    if (saved.ok && saved.path) {
+      savedPath = saved.path
+      runLog.value.push(`  ✓ 结果已保存：${saved.path}`)
+    } else if (saved.error) {
+      runLog.value.push(`  ! 保存失败：${saved.error}`)
+    }
+  }
+
+  ocrResults.value = {
+    ...ocrResults.value,
+    [node.id]: { text, dir, savedPath, totalMs, device, items }
+  }
+  runLog.value.push(
+    `  ✓ OCR 完成：${items.length} 张 / ${text.length} 字 / ${(totalMs / 1000).toFixed(1)}s${failures.length ? `（失败 ${failures.length} 张）` : ''}`
+  )
+}
+
+async function copyOcrResult(node: GameFlowNode): Promise<void> {
+  const result = ocrResults.value[node.id]
+  if (!result?.text) return
+  try {
+    await navigator.clipboard.writeText(result.text)
+    ElMessage.success('识别结果已复制')
+  } catch (error) {
+    ElMessage.error(`复制失败：${(error as Error).message}`)
+  }
+}
+
+async function saveOcrResult(node: GameFlowNode): Promise<void> {
+  const result = ocrResults.value[node.id]
+  if (!result?.text) return
+  const dir = (node.config.ocrOutputDir ?? '').trim()
+  const prefix = (node.config.ocrOutputPrefix || 'ocr').replace(/[\\/:*?"<>|]/g, '_')
+  const saved = await window.api.gameDev.saveTextTo({
+    content: result.text,
+    dir,
+    fileName: `${prefix}-${Date.now().toString(36)}.md`
+  })
+  if (saved.canceled) return
+  if (!saved.ok) {
+    ElMessage.error(`保存失败：${saved.error ?? '未知错误'}`)
+    return
+  }
+  if (saved.path) {
+    ocrResults.value = {
+      ...ocrResults.value,
+      [node.id]: { ...result, dir, savedPath: saved.path }
+    }
+    ElMessage.success(`已保存到 ${saved.path}`)
+  }
+}
+
 async function saveLlmKey(): Promise<void> {
   const key = keyInput.value.trim()
   if (!key) {
@@ -2282,6 +2576,9 @@ async function runNode(node: GameFlowNode, depth: number, ctx?: RunContext): Pro
     case 'llm':
       await runLlmNode(node)
       break
+    case 'ocr':
+      await runOcrNode(node, ctx)
+      break
     case 'image':
       runLog.value.push(`  · 图片节点：${node.config.imageName || node.config.imageRef || '（未选择）'}（可在右侧预览 / 保存）`)
       break
@@ -2344,6 +2641,7 @@ async function runFlow(initialLog: string | Event = ''): Promise<void> {
   running.value = true
   runningNodeId.value = ''
   runLog.value = hint ? [hint] : []
+  ocrResults.value = {}
   try {
     if (dirty.value) {
       const saved = await save()
@@ -2545,6 +2843,7 @@ onMounted(async () => {
   window.addEventListener('keyup', onKeyup)
   window.addEventListener('blur', onWindowBlur)
   await Promise.all([loadFlow(), loadSideData()])
+  void refreshOcrPresets()
 })
 onBeforeUnmount(() => {
   unsubscribeWebhook?.()
@@ -3438,6 +3737,147 @@ onBeforeUnmount(() => {
                     </el-button>
                     <span class="text-muted">保存在本机（safeStorage 加密）</span>
                   </div>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'ocr'">
+                  <el-form-item label="识别任务">
+                    <el-select
+                      :model-value="selectedNode.config.ocrPreset || 'document'"
+                      placeholder="选择识别任务"
+                      @update:model-value="(value: string) => applyOcrPreset(selectedNode!, value)"
+                    >
+                      <el-option
+                        v-for="item in ocrPresets.length ? ocrPresets : OCR_PRESET_FALLBACK"
+                        :key="item.key"
+                        :label="item.label"
+                        :value="item.key"
+                      />
+                    </el-select>
+                  </el-form-item>
+                  <el-form-item label="提示词">
+                    <el-input
+                      v-model="selectedNode.config.ocrPrompt"
+                      type="textarea"
+                      :rows="5"
+                      maxlength="2000"
+                      placeholder="留空则用所选任务自带的提示词；也可以自己写，例如「只提取表格里的数字」"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+                  <el-form-item label="最大 token">
+                    <el-input-number
+                      v-model="selectedNode.config.ocrMaxTokens"
+                      :min="128"
+                      :max="16384"
+                      :step="512"
+                      @change="markDirty"
+                    />
+                  </el-form-item>
+
+                  <el-form-item label="图片来源">
+                    <el-radio-group
+                      :model-value="selectedNode.config.imageKind || 'file'"
+                      @update:model-value="
+                        (value: string | number | boolean | undefined) => {
+                          selectedNode!.config.imageKind = value === 'media' ? 'media' : value === 'url' ? 'url' : 'file'
+                          selectedNode!.config.imageRef = ''
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-radio-button label="file">本地文件</el-radio-button>
+                      <el-radio-button label="media">媒体库</el-radio-button>
+                      <el-radio-button label="url">远程 URL</el-radio-button>
+                    </el-radio-group>
+                  </el-form-item>
+
+                  <el-form-item v-if="selectedNode.config.imageKind === 'media'" label="媒体库图片">
+                    <el-select
+                      :model-value="selectedNode.config.imageRef || ''"
+                      placeholder="选择图片"
+                      filterable
+                      @update:model-value="(value: string) => selectMediaImage(selectedNode!, value)"
+                    >
+                      <el-option
+                        v-for="item in mediaItems.filter((entry) => entry.type === 'image')"
+                        :key="item.id"
+                        :label="item.filename"
+                        :value="item.id"
+                      />
+                    </el-select>
+                  </el-form-item>
+
+                  <el-form-item v-else-if="selectedNode.config.imageKind === 'url'" label="远程图片 URL">
+                    <el-input
+                      v-model="selectedNode.config.imageRef"
+                      placeholder="https://.../image.png"
+                      @input="markDirty"
+                    />
+                    <el-button size="small" style="margin-top: 6px" @click="loadImagePreview(selectedNode)">
+                      加载预览
+                    </el-button>
+                  </el-form-item>
+
+                  <el-form-item v-else label="本地图片">
+                    <div class="image-file-row">
+                      <el-button size="small" @click="pickImageFile">选择图片…</el-button>
+                      <span class="mono image-file-name">{{ selectedNode.config.imageRef || '未选择' }}</span>
+                    </div>
+                  </el-form-item>
+
+                  <div v-if="imagePreviews[selectedNode.id]" class="image-preview-block">
+                    <img :src="imagePreviews[selectedNode.id].dataUrl" alt="待识别图片" />
+                  </div>
+                  <p class="agent-hint">
+                    连了「图片加载 / 抽帧 / 批量处理 / 图片保存」节点时优先识别上游的图（一次最多 8 张）；
+                    没连才用上面这张。
+                  </p>
+
+                  <el-form-item label="结果保存目录">
+                    <div class="image-file-row">
+                      <el-input
+                        v-model="selectedNode.config.ocrOutputDir"
+                        placeholder="留空则只在页面显示"
+                        @input="markDirty"
+                      />
+                      <el-button size="small" @click="pickOcrOutputDir">选择…</el-button>
+                    </div>
+                  </el-form-item>
+                  <el-form-item label="文件名前缀">
+                    <el-input
+                      v-model="selectedNode.config.ocrOutputPrefix"
+                      placeholder="ocr"
+                      @input="markDirty"
+                    />
+                  </el-form-item>
+
+                  <div v-if="ocrResults[selectedNode.id]" class="ocr-result">
+                    <div class="ocr-result__head">
+                      <div class="ocr-result__meta">
+                        <strong>识别结果</strong>
+                        <span class="text-muted">
+                          {{ ocrResults[selectedNode.id].items.length }} 张 ·
+                          {{ ocrResults[selectedNode.id].text.length }} 字 ·
+                          {{ Math.round(ocrResults[selectedNode.id].totalMs) }}ms
+                        </span>
+                      </div>
+                      <div class="ocr-result__actions">
+                        <el-button size="small" @click="copyOcrResult(selectedNode)">复制</el-button>
+                        <el-button size="small" type="primary" plain @click="saveOcrResult(selectedNode)">
+                          保存结果
+                        </el-button>
+                      </div>
+                    </div>
+                    <pre class="ocr-result__text">{{ ocrResults[selectedNode.id].text }}</pre>
+                    <p v-if="ocrResults[selectedNode.id].savedPath" class="text-muted mono ocr-result__path">
+                      {{ ocrResults[selectedNode.id].savedPath }}
+                    </p>
+                  </div>
+                  <p v-else class="agent-hint">
+                    点「运行流程」时会真实调用本地 OCR 服务（Xiaomi-OCR）。
+                    <template v-if="ocrRuntimeState === 'ready'">模型已加载。</template>
+                    <template v-else>模型未加载时会先自动加载（约 6-10 秒）。</template>
+                  </p>
                 </template>
 
                 <template v-else-if="selectedNode.type === 'subflow'">
@@ -4810,6 +5250,64 @@ onBeforeUnmount(() => {
   font-size: 10px;
   color: var(--text-tertiary);
   word-break: break-all;
+}
+
+/* OCR 节点：识别结果面板 */
+.ocr-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.ocr-result__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ocr-result__meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+  min-width: 0;
+}
+
+.ocr-result__meta .text-muted {
+  font-size: 10.5px;
+}
+
+.ocr-result__actions {
+  display: flex;
+  gap: 4px;
+}
+
+.ocr-result__text {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+}
+
+.ocr-result__path {
+  font-size: 10px;
+  word-break: break-all;
+  margin: 0;
 }
 
 .frames-strip {

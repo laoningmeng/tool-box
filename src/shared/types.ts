@@ -285,6 +285,7 @@ export type GameFlowNodeType =
   | 'mcp'
   | 'comfy'
   | 'llm'
+  | 'ocr'
   | 'image'
   | 'imagesave'
   | 'upload'
@@ -334,6 +335,15 @@ export interface GameFlowNodeConfig {
   model?: string
   system?: string
   temperature?: number
+  /** ocr：识别任务预设（document / text / table / formula / kie），后端内置对应提示词 */
+  ocrPreset?: string
+  /** ocr：自定义提示词，留空则用预设自带的提示词 */
+  ocrPrompt?: string
+  /** ocr：单张图最多生成多少 token */
+  ocrMaxTokens?: number
+  /** ocr：识别结果（Markdown）保存目录 / 文件名前缀；留空则只在页面显示 */
+  ocrOutputDir?: string
+  ocrOutputPrefix?: string
   /** image：来源类型 / 引用（媒体库 id、本地路径、远程 URL）/ 显示名 */
   imageKind?: 'media' | 'file' | 'url'
   imageRef?: string
@@ -478,6 +488,21 @@ export interface GameFileCopyResult {
   copied: string[]
   errors: string[]
   targetDir?: string
+  error?: string
+}
+
+export interface GameTextSaveInput {
+  content: string
+  /** 目标目录；留空时弹出系统保存对话框 */
+  dir?: string
+  fileName?: string
+}
+
+export interface GameTextSaveResult {
+  ok: boolean
+  canceled?: boolean
+  path?: string
+  bytes?: number
   error?: string
 }
 
@@ -670,6 +695,8 @@ export interface GameDevApi {
   ffmpegStatus(): Promise<GameFfmpegStatus>
   extractFrames(input: GameFramesInput): Promise<GameFramesResult>
   saveImageTo(input: GameImageSaveToInput): Promise<GameImageSaveToResult>
+  /** 保存文本（OCR 结果等）：给 dir 就直接写进去，否则弹保存对话框 */
+  saveTextTo(input: GameTextSaveInput): Promise<GameTextSaveResult>
   listImages(dir: string): Promise<GameFlowFile[]>
 }
 
@@ -1225,7 +1252,10 @@ export interface LocalModelRestInfo {
 }
 
 export interface XiaomiOcrInferInput {
-  imagePath: string
+  /** 本地图片路径（与 imageBase64 二选一） */
+  imagePath?: string
+  /** dataURL / base64，媒体库或远程图片走这个 */
+  imageBase64?: string
   /** preset 与 prompt 二选一，都传时 prompt 优先 */
   preset?: string
   prompt?: string

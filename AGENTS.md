@@ -48,3 +48,5 @@ npm run setup:ocr  # 本地大模型推理依赖（torch/transformers，装在 r
 - 推理在 `runtime/backend/app/services/xiaomi_ocr.py`，接口在 `app/api/v1/local_models.py`，前缀 `/api/local-models`
 - 主进程不加载模型，只通过 `pythonRunner` 调后端 REST；渲染层只走 IPC（`window.api.localModel`）
 - 模型权重（1.7GB）不进仓库，缺失的 `config.json` / tokenizer 可由页面「补齐配置与分词器」从 ModelScope 拉取
+- 流程编辑器（`views/gamedev/editor.vue`）里的「OCR 识别」节点走同一套 IPC（`window.api.localModel.infer`），支持上游图片节点 / 抽帧 / 批量处理 / 图片保存的产出
+- 新增节点类型时别忘了 `src/main/services/gamedev.ts` 的 `normalizeFlow`：它按白名单裁剪 `config`，漏写的字段存盘后会被丢掉

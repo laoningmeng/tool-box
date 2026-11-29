@@ -50,6 +50,8 @@ import type {
   GameFlowFile,
   GameImageSaveToInput,
   GameImageSaveToResult,
+  GameTextSaveInput,
+  GameTextSaveResult,
   GameVideoSaveResult,
   GameHttpRequestInput,
   LlmChatInput,
@@ -293,6 +295,8 @@ const api: BridgeApi = {
       ipcRenderer.invoke(IPC.gameDev.extractFrames, input),
     saveImageTo: (input: GameImageSaveToInput): Promise<GameImageSaveToResult> =>
       ipcRenderer.invoke(IPC.gameDev.saveImageTo, input),
+    saveTextTo: (input: GameTextSaveInput): Promise<GameTextSaveResult> =>
+      ipcRenderer.invoke(IPC.gameDev.saveTextTo, input),
     listImages: (dir: string): Promise<GameFlowFile[]> =>
       ipcRenderer.invoke(IPC.gameDev.listImages, dir)
   },

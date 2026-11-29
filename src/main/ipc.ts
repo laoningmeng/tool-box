@@ -71,7 +71,7 @@ import { runHttpRequest } from './services/gamedev-http'
 import { runRemoteComfy } from './services/gamedev-comfy'
 import { getLlmConfigView, llmChat, saveLlmConfig } from './services/llm'
 import { listImageFiles, pickImage, resolveImage, saveImage, saveImageTo } from './services/gamedev-images'
-import { copyFiles, pickFiles } from './services/gamedev-files'
+import { copyFiles, pickFiles, saveTextTo } from './services/gamedev-files'
 import { pickVideo, resolveVideo, saveVideo, saveVideoTo } from './services/gamedev-videos'
 import { extractFrames, getFfmpegStatus } from './services/gamedev-frames'
 import {
@@ -142,6 +142,7 @@ import type {
   GameImageResolveInput,
   GameImageSaveToInput,
   GameImageSaveInput,
+  GameTextSaveInput,
   LlmChatInput,
   LlmConfigInput,
   ComfyRunRequest,
@@ -493,6 +494,9 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.gameDev.extractFrames, (_event, input: GameFramesInput) => extractFrames(input))
   ipcMain.handle(IPC.gameDev.saveImageTo, (_event, input: GameImageSaveToInput) =>
     saveImageTo(input)
+  )
+  ipcMain.handle(IPC.gameDev.saveTextTo, (event, input: GameTextSaveInput) =>
+    saveTextTo(BrowserWindow.fromWebContents(event.sender), input)
   )
   ipcMain.handle(IPC.gameDev.listImages, (_event, dir: string) => listImageFiles(dir))
   ipcMain.handle(IPC.agent.list, () => listAgents())

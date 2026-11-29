@@ -101,6 +101,19 @@ function normalizeFlow(flow: GameFlow): GameFlow {
         ),
         imageSaveDir: String(node.config?.imageSaveDir ?? '').slice(0, 1000),
         imageSavePrefix: String(node.config?.imageSavePrefix ?? 'img').slice(0, 60),
+        // OCR 节点：任务预设 + 提示词 + 生成上限 + 结果保存
+        ocrPreset: (['document', 'text', 'table', 'formula', 'kie'].includes(
+          String(node.config?.ocrPreset)
+        )
+          ? node.config?.ocrPreset
+          : 'document') as 'document' | 'text' | 'table' | 'formula' | 'kie',
+        ocrPrompt: String(node.config?.ocrPrompt ?? '').slice(0, 2000),
+        ocrMaxTokens: Math.max(
+          128,
+          Math.min(16384, Math.round(Number(node.config?.ocrMaxTokens) || 4096))
+        ),
+        ocrOutputDir: String(node.config?.ocrOutputDir ?? '').slice(0, 1000),
+        ocrOutputPrefix: String(node.config?.ocrOutputPrefix ?? 'ocr').slice(0, 60),
         webhookToken: String(node.config?.webhookToken ?? '').slice(0, 80),
         webhookAutoRun: node.config?.webhookAutoRun !== false,
         subflowId: String(node.config?.subflowId ?? '').slice(0, 120),

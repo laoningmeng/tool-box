@@ -110,6 +110,7 @@ export const IPC = {
     ffmpegStatus: 'game-dev:ffmpeg-status',
     extractFrames: 'game-dev:extract-frames',
     saveImageTo: 'game-dev:save-image-to',
+    saveTextTo: 'game-dev:save-text-to',
     listImages: 'game-dev:list-images'
   },
   agent: {
