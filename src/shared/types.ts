@@ -748,6 +748,9 @@ export interface AgentTuningOption {
 export interface AgentTuning {
   modelSupported: boolean
   effortSupported: boolean
+  /** 能否切换渠道（目前只有 Claude Code：DeepSeek 的 Anthropic 兼容端点） */
+  providerSupported: boolean
+  providers: AgentTuningOption[]
   models: AgentTuningOption[]
   efforts: AgentTuningOption[]
   /** 从 CLI 自己的配置文件里读到的默认模型（读不到为空） */
@@ -758,6 +761,8 @@ export interface AgentTuning {
 
 /** 落库的每个 Agent 的运行设置；空字符串 = 用 CLI 自己的默认 */
 export interface AgentRunSettings {
+  /** 渠道：'' = 用 CLI 自己的配置；claude 目前支持 'deepseek'（DeepSeek 的 Anthropic 兼容端点） */
+  provider: string
   model: string
   effort: string
 }
@@ -770,6 +775,8 @@ export interface AgentRunSettings {
 export interface AgentCommandPreview {
   launch: string
   exec: string
+  /** 渠道说明（如 Claude Code 走 DeepSeek 端点时会注入 ANTHROPIC_* 环境变量） */
+  note: string
 }
 
 export interface AgentLaunchResult {

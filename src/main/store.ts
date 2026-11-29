@@ -311,12 +311,13 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   return current.settings
 }
 
-/** Agent 运行设置（模型 / 档位）：读 / 写，字段做长度与空白兜底 */
+/** Agent 运行设置（渠道 / 模型 / 档位）：读 / 写，字段做长度与空白兜底 */
 export function getAgentSettings(): Record<string, AgentRunSettings> {
   const raw = getDb().agentSettings ?? {}
   const next: Record<string, AgentRunSettings> = {}
   for (const [id, value] of Object.entries(raw)) {
     next[id] = {
+      provider: String(value?.provider ?? '').trim().slice(0, 40),
       model: String(value?.model ?? '').trim().slice(0, 120),
       effort: String(value?.effort ?? '').trim().slice(0, 40)
     }
@@ -331,6 +332,7 @@ export function saveAgentSettings(
   const db = getDb()
   const all = getAgentSettings()
   all[String(id)] = {
+    provider: String(settings?.provider ?? '').trim().slice(0, 40),
     model: String(settings?.model ?? '').trim().slice(0, 120),
     effort: String(settings?.effort ?? '').trim().slice(0, 40)
   }

@@ -26,7 +26,7 @@ const dshKeyInput = ref('')
 const dshKeySaving = ref(false)
 /** 每个 Agent 的模型 / 档位设置，键是 agent id */
 const agentSettings = ref<Record<string, AgentRunSettings>>({})
-const preview = ref<AgentCommandPreview>({ launch: '', exec: '' })
+const preview = ref<AgentCommandPreview>({ launch: '', exec: '', note: '' })
 const savingTuning = ref(false)
 let taskTimer: number | null = null
 
@@ -40,7 +40,7 @@ const installDir = computed(() => agent.value?.dirs.install.find((item) => item.
 
 const tuning = computed(() => agent.value?.tuning ?? null)
 const currentSettings = computed<AgentRunSettings>(
-  () => agentSettings.value[agentId.value] ?? { model: '', effort: '' }
+  () => agentSettings.value[agentId.value] ?? { provider: '', model: '', effort: '' }
 )
 
 const agentTasks = computed(() =>
@@ -134,7 +134,7 @@ async function loadPreviewCommand(): Promise<void> {
   try {
     preview.value = await window.api.agent.previewCommand(agentId.value)
   } catch {
-    preview.value = { launch: '', exec: '' }
+    preview.value = { launch: '', exec: '', note: '' }
   }
 }
 
@@ -369,6 +369,28 @@ onBeforeUnmount(() => {
           <span class="text-muted">{{ tuning?.hint || '选择后写进启动命令，留空就用 CLI 自己的默认' }}</span>
         </header>
         <div class="panel__body agent-tuning__body">
+          <div v-if="tuning?.providerSupported" class="tuning-row">
+            <span class="tuning-label">渠道</span>
+            <el-select
+              :model-value="currentSettings.provider || 'cli'"
+              class="tuning-select"
+              :disabled="savingTuning"
+              @update:model-value="
+                (value: string | number | boolean | undefined) => saveTuning({ provider: value ? String(value) : 'cli' })
+              "
+            >
+              <el-option
+                v-for="item in tuning?.providers ?? []"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </el-select>
+            <span class="text-muted tuning-note">
+              选 DeepSeek 时用 --settings 临时文件切端点，不改 ~/.claude/settings.json。
+            </span>
+          </div>
+
           <div class="tuning-row">
             <span class="tuning-label">模型</span>
             <el-select
@@ -391,7 +413,10 @@ onBeforeUnmount(() => {
                 :value="item.value"
               />
             </el-select>
-            <span v-if="tuning?.detectedModel" class="text-muted tuning-note">
+            <span
+              v-if="tuning?.detectedModel && (currentSettings.provider || 'cli') !== 'deepseek'"
+              class="text-muted tuning-note"
+            >
               CLI 配置里的默认：<code class="mono">{{ tuning.detectedModel }}</code>
             </span>
           </div>
@@ -422,6 +447,9 @@ onBeforeUnmount(() => {
 
           <p class="agent-hint">
             启动命令预览：<code class="mono">{{ preview.launch || '—' }}</code>
+          </p>
+          <p v-if="preview.note" class="agent-hint">
+            {{ preview.note }}
           </p>
           <p v-if="preview.exec && preview.exec !== preview.launch" class="agent-hint">
             后台任务命令：<code class="mono">{{ preview.exec }}</code>

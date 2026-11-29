@@ -2,9 +2,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
-import { shell } from 'electron'
+import { app, shell } from 'electron'
 import { log } from '../logger'
 import { getLlmApiKeyPlain } from './llm'
+import { readStoredApiKey } from './dsh-cli'
 import { getAgentSettings, saveAgentSettings } from '../store'
 import type {
   AgentCommandPreview,
@@ -263,7 +264,14 @@ const EFFORTS_OPENCODE: AgentTuningOption[] = [
 /** 各 CLI 的常见模型候选；真正的「默认值」从它自己的配置里读 */
 const MODEL_PRESETS: Record<string, string[]> = {
   codex: ['gpt-5.1-codex-max', 'gpt-5.1-codex', 'gpt-5.1', 'gpt-5-codex', 'deepseek-flash'],
-  claude: ['opus', 'sonnet', 'haiku'],
+  claude: [
+    'deepseek-v4-flash',
+    'deepseek-v4-pro',
+    'deepseek-v4-flash-vision-exp',
+    'opus',
+    'sonnet',
+    'haiku'
+  ],
   opencode: [
     'opencode/claude-opus-5-5',
     'opencode/claude-sonnet-5-5',
@@ -276,6 +284,51 @@ const MODEL_PRESETS: Record<string, string[]> = {
   ],
   dsh: [],
   zcode: []
+}
+
+/** Claude Code 的可用渠道：cli = 用它自己 settings.json 里的配置 */
+const CLAUDE_PROVIDERS: AgentTuningOption[] = [
+  { value: 'cli', label: 'CLI 默认（~/.claude/settings.json）' },
+  { value: 'deepseek', label: 'DeepSeek（Anthropic 兼容端点）' }
+]
+
+const CLAUDE_DEEPSEEK_BASE = 'https://api.deepseek.com/anthropic'
+
+/**
+ * Claude Code 走 DeepSeek 渠道：
+ * Claude Code 会把 ~/.claude/settings.json 里的 env 覆盖到进程环境，直接设环境变量没用，
+ * 所以写成一份临时 settings 文件，用 `--settings <file>` 加载（优先级高于用户配置，且不改用户的文件）。
+ * Key 复用本机已有的 DeepSeek 凭据：本应用 LLM 配置 > dsh 凭据文件。
+ */
+function claudeDeepSeekArgs(settings: AgentRunSettings): { args: string[]; note: string } {
+  if (settings.provider !== 'deepseek') return { args: [], note: '' }
+  const model = settings.model.trim() || 'deepseek-v4-flash'
+  const key = getLlmApiKeyPlain() || readStoredApiKey()
+  const dir = path.join(app.getPath('userData'), 'agent-settings')
+  const file = path.join(dir, 'claude-deepseek.json')
+  const payload = {
+    env: {
+      ANTHROPIC_BASE_URL: CLAUDE_DEEPSEEK_BASE,
+      ANTHROPIC_MODEL: model,
+      ANTHROPIC_DEFAULT_SONNET_MODEL: 'deepseek-v4-flash',
+      ANTHROPIC_DEFAULT_OPUS_MODEL: 'deepseek-v4-flash-vision-exp',
+      ANTHROPIC_DEFAULT_HAIKU_MODEL: 'deepseek-v4-pro',
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      ...(key ? { ANTHROPIC_AUTH_TOKEN: key } : {})
+    }
+  }
+  try {
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(payload, null, 2), 'utf-8')
+  } catch (error) {
+    log('warn', '写入 Claude Code 渠道配置失败', (error as Error).message)
+  }
+  return {
+    args: ['--settings', file],
+    note:
+      `渠道 DeepSeek：${CLAUDE_DEEPSEEK_BASE} · ANTHROPIC_MODEL=${model} · ` +
+      (key ? 'Key 已就绪' : '未找到 DeepSeek Key，可能无法认证')
+  }
 }
 
 function readTextFile(file: string): string {
@@ -331,6 +384,8 @@ function agentTuning(id: string): AgentTuning {
       return {
         modelSupported: true,
         effortSupported: true,
+        providerSupported: false,
+        providers: [],
         models,
         efforts: EFFORTS_STANDARD,
         detectedModel,
@@ -340,15 +395,19 @@ function agentTuning(id: string): AgentTuning {
       return {
         modelSupported: true,
         effortSupported: true,
+        providerSupported: true,
+        providers: CLAUDE_PROVIDERS,
         models,
         efforts: EFFORTS_CLAUDE,
         detectedModel,
-        hint: '启动参数：--model <模型> --effort <档位>'
+        hint: '启动参数：--model <模型> --effort <档位>；选 DeepSeek 渠道会用 --settings 临时文件切端点（不改 ~/.claude/settings.json）'
       }
     case 'opencode':
       return {
         modelSupported: true,
         effortSupported: true,
+        providerSupported: false,
+        providers: [],
         models,
         efforts: EFFORTS_OPENCODE,
         detectedModel,
@@ -358,6 +417,8 @@ function agentTuning(id: string): AgentTuning {
       return {
         modelSupported: false,
         effortSupported: false,
+        providerSupported: false,
+        providers: [],
         models,
         efforts: [],
         detectedModel,
@@ -367,6 +428,8 @@ function agentTuning(id: string): AgentTuning {
       return {
         modelSupported: false,
         effortSupported: false,
+        providerSupported: false,
+        providers: [],
         models,
         efforts: [],
         detectedModel,
@@ -413,23 +476,29 @@ function buildAgentArgs(
 }
 
 function settingOf(id: string): AgentRunSettings {
-  return getAgentSettings()[id] ?? { model: '', effort: '' }
+  return getAgentSettings()[id] ?? { provider: '', model: '', effort: '' }
 }
 
 function quoteArg(value: string): string {
   return /[\s"]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value
 }
 
-/** 页面展示 / 复制用：交互式启动命令 + 后台任务命令 */
+/** 页面展示 / 复制用：交互式启动命令 + 后台任务命令 + 渠道说明 */
 export function previewAgentCommand(id: string): AgentCommandPreview {
   const definition = DEFINITIONS.find((item) => item.id === id)
-  if (!definition) return { launch: '', exec: '' }
+  if (!definition) return { launch: '', exec: '', note: '' }
   const settings = settingOf(id)
-  const launchArgs = buildAgentArgs(id, settings, 'interactive')
-  const execArgs = [...(RUN_ARGS[id] ?? []), ...buildAgentArgs(id, settings, 'exec')]
+  const channel = id === 'claude' ? claudeDeepSeekArgs(settings) : { args: [] as string[], note: '' }
+  const launchArgs = [...channel.args, ...buildAgentArgs(id, settings, 'interactive')]
+  const execArgs = [
+    ...(RUN_ARGS[id] ?? []),
+    ...channel.args,
+    ...buildAgentArgs(id, settings, 'exec')
+  ]
   return {
     launch: [definition.launchCommand, ...launchArgs.map(quoteArg)].join(' '),
-    exec: [definition.launchCommand, ...execArgs.map(quoteArg)].join(' ') + ' "<prompt>"'
+    exec: [definition.launchCommand, ...execArgs.map(quoteArg)].join(' ') + ' "<prompt>"',
+    note: channel.note
   }
 }
 
@@ -677,8 +746,13 @@ export function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
       return
     }
     const runArgs = [...launcher.prefixArgs, ...(RUN_ARGS[definition.id] ?? ['--help'])]
+    const runSettings = settingOf(definition.id)
+    // 渠道（Claude Code → DeepSeek）：--settings <临时配置文件>
+    if (definition.id === 'claude') {
+      runArgs.push(...claudeDeepSeekArgs(runSettings).args)
+    }
     // 模型 / 档位：各 CLI 的 flag 不同，统一由 buildAgentArgs 翻译
-    runArgs.push(...buildAgentArgs(definition.id, settingOf(definition.id), 'exec'))
+    runArgs.push(...buildAgentArgs(definition.id, runSettings, 'exec'))
     // dsh：如果本应用运行在某个 DSH 桌面会话里，把任务追加进那个会话（推送给正在运行的桌面会话执行）
     // 只有桌面版自带的新版 CLI 才能读取新版会话事件；PATH 里的旧版会拒绝
     if (definition.id === 'dsh' && launcher.bundled && process.env.DSH_SESSION_ID) {
@@ -756,7 +830,10 @@ export async function launchAgent(id: string): Promise<AgentLaunchResult> {
   if (!cli) {
     return { ok: false, message: `没有在 PATH 里找到 ${definition.cliNames[0]}，可在系统终端里手动启动` }
   }
-  const args = buildAgentArgs(id, settingOf(id), 'interactive')
+  const settings = settingOf(id)
+  const channel = id === 'claude' ? claudeDeepSeekArgs(settings) : { args: [] as string[], note: '' }
+  const args = [...channel.args, ...buildAgentArgs(id, settings, 'interactive')]
+  const missingKey = Boolean(channel.note.includes('未找到 DeepSeek Key'))
   const argText = args.map((item) => `"${item}"`).join(' ')
   const lowerCli = cli.path.toLowerCase()
   const command = lowerCli.endsWith('.ps1')
@@ -766,18 +843,20 @@ export async function launchAgent(id: string): Promise<AgentLaunchResult> {
     spawn('cmd.exe', ['/c', 'start', '""', 'cmd.exe', '/k', command], {
       windowsHide: false,
       detached: true,
-      stdio: 'ignore'
+      stdio: 'ignore',
+      env: process.env
     }).unref()
     log(
       'info',
       '启动 Agent CLI',
-      `${definition.name} → ${cli.path} ${args.join(' ')}`.trim()
+      `${definition.name} → ${cli.path} ${args.join(' ')}${channel.note ? ` (${channel.note})` : ''}`.trim()
     )
+    const channelNote = channel.note ? `（DeepSeek 渠道${missingKey ? '，未找到 Key' : ''}）` : ''
     return {
       ok: true,
       message: args.length
-        ? `已在新终端启动：${definition.launchCommand} ${args.join(' ')}`
-        : `已在新终端启动：${cli.path}`
+        ? `已在新终端启动：${definition.launchCommand} ${args.join(' ')}${channelNote}`
+        : `已在新终端启动：${cli.path}${channelNote}`
     }
   } catch (error) {
     return { ok: false, message: (error as Error).message }
