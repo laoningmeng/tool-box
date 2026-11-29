@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app } from 'electron'
 import type {
+  AgentRunSettings,
   AgentTask,
   AppSettings,
   LlmConfigStored,
@@ -41,6 +42,8 @@ export interface Database {
   modelConfig: ModelConfigStored
   /** 本地大模型配置（模型存放路径、推理设备等） */
   localModelConfig: LocalModelConfigStored
+  /** Agent 的运行设置：模型 / 档位，键是 agent id */
+  agentSettings: Record<string, AgentRunSettings>
   /** 用户主动删掉的内置流程 id：不再自动补回来 */
   deletedBuiltinIds: string[]
   /** 媒体库：工作流生成结果的引用 */
@@ -140,6 +143,7 @@ function seedDatabase(): Database {
     localModelConfig: {
       xiaomiOcr: { ...defaultLocalModelConfig.xiaomiOcr }
     },
+    agentSettings: {},
     deletedBuiltinIds: [],
     media: [],
     deletedMediaKeys: [],
@@ -216,6 +220,10 @@ function mergeDefaults(raw: Partial<Database>): Database {
         ...(raw.localModelConfig?.xiaomiOcr ?? {})
       }
     },
+    agentSettings:
+      raw.agentSettings && typeof raw.agentSettings === 'object'
+        ? (raw.agentSettings as Record<string, AgentRunSettings>)
+        : {},
     deletedBuiltinIds: Array.isArray(raw.deletedBuiltinIds) ? raw.deletedBuiltinIds : [],
     media: Array.isArray(raw.media) ? (raw.media as MediaItem[]) : [],
     deletedMediaKeys: Array.isArray(raw.deletedMediaKeys) ? raw.deletedMediaKeys : [],
@@ -293,6 +301,34 @@ export function saveSettings(patch: Partial<AppSettings>): AppSettings {
   current.settings = { ...current.settings, ...patch }
   persist()
   return current.settings
+}
+
+/** Agent 运行设置（模型 / 档位）：读 / 写，字段做长度与空白兜底 */
+export function getAgentSettings(): Record<string, AgentRunSettings> {
+  const raw = getDb().agentSettings ?? {}
+  const next: Record<string, AgentRunSettings> = {}
+  for (const [id, value] of Object.entries(raw)) {
+    next[id] = {
+      model: String(value?.model ?? '').trim().slice(0, 120),
+      effort: String(value?.effort ?? '').trim().slice(0, 40)
+    }
+  }
+  return next
+}
+
+export function saveAgentSettings(
+  id: string,
+  settings: AgentRunSettings
+): Record<string, AgentRunSettings> {
+  const db = getDb()
+  const all = getAgentSettings()
+  all[String(id)] = {
+    model: String(settings?.model ?? '').trim().slice(0, 120),
+    effort: String(settings?.effort ?? '').trim().slice(0, 40)
+  }
+  db.agentSettings = all
+  persist()
+  return all
 }
 
 /** 本地大模型配置：读 / 合并写，缺字段补默认值 */

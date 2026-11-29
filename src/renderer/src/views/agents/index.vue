@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { CopyDocument, FolderOpened, Key, Refresh, VideoPlay } from '@element-plus/icons-vue'
-import type { AgentInfo, AgentTask, DshCliStatus } from '@shared/types'
+import type { AgentInfo, AgentRunSettings, AgentTask, DshCliStatus } from '@shared/types'
 
 /** Agent 管理：检测本机的 DeepSeek Harness / Codex / ZCode，查看路径与进程，可打开目录、启动 CLI */
 const route = useRoute()
@@ -11,6 +11,7 @@ const route = useRoute()
 const AGENT_META: Record<string, { name: string; tagline: string; color: string }> = {
   dsh: { name: 'DeepSeek Harness', tagline: 'DeepSeek 官方编码 Agent', color: '#4f46e5' },
   codex: { name: 'Codex', tagline: 'OpenAI Codex 编码 Agent', color: '#10b981' },
+  claude: { name: 'Claude Code', tagline: 'Anthropic 终端编码 Agent', color: '#d97757' },
   opencode: { name: 'OpenCode', tagline: 'SST 开源终端编码 Agent', color: '#0ea5e9' },
   zcode: { name: 'ZCode', tagline: '智谱 ZCode 编码 Agent', color: '#f59e0b' }
 }
@@ -23,6 +24,10 @@ const tasksLoading = ref(false)
 const dshStatus = ref<DshCliStatus | null>(null)
 const dshKeyInput = ref('')
 const dshKeySaving = ref(false)
+/** 每个 Agent 的模型 / 档位设置，键是 agent id */
+const agentSettings = ref<Record<string, AgentRunSettings>>({})
+const previewCommand = ref('')
+const savingTuning = ref(false)
 let taskTimer: number | null = null
 
 const agentId = computed(() => String(route.path.split('/').filter(Boolean).pop() ?? 'dsh'))
@@ -32,6 +37,11 @@ const meta = computed(() => AGENT_META[agentId.value] ?? { name: agentId.value, 
 const primaryCli = computed(() => agent.value?.cli.find((item) => item.found) ?? agent.value?.cli[0] ?? null)
 const configDir = computed(() => agent.value?.dirs.config.find((item) => item.exists) ?? null)
 const installDir = computed(() => agent.value?.dirs.install.find((item) => item.exists) ?? null)
+
+const tuning = computed(() => agent.value?.tuning ?? null)
+const currentSettings = computed<AgentRunSettings>(
+  () => agentSettings.value[agentId.value] ?? { model: '', effort: '' }
+)
 
 const agentTasks = computed(() =>
   tasks.value
@@ -107,7 +117,41 @@ async function removeTask(task: AgentTask): Promise<void> {
 }
 
 async function refresh(): Promise<void> {
-  await Promise.all([loadTasks(), refreshAgents(), loadDshStatus()])
+  await Promise.all([loadTasks(), refreshAgents(), loadDshStatus(), loadAgentSettings()])
+}
+
+/** 模型 / 档位：从主进程读全量设置，再算一遍「真正会执行的启动命令」 */
+async function loadAgentSettings(): Promise<void> {
+  try {
+    agentSettings.value = await window.api.agent.settings()
+  } catch {
+    agentSettings.value = {}
+  }
+  await loadPreviewCommand()
+}
+
+async function loadPreviewCommand(): Promise<void> {
+  try {
+    previewCommand.value = await window.api.agent.previewCommand(agentId.value)
+  } catch {
+    previewCommand.value = ''
+  }
+}
+
+async function saveTuning(patch: Partial<AgentRunSettings>): Promise<void> {
+  const next: AgentRunSettings = { ...currentSettings.value, ...patch }
+  savingTuning.value = true
+  try {
+    agentSettings.value = await window.api.agent.saveSettings(agentId.value, next)
+    await loadPreviewCommand()
+    ElMessage.success(
+      next.model || next.effort ? `已保存：${previewCommand.value}` : '已恢复为 CLI 默认'
+    )
+  } catch (error) {
+    ElMessage.error(`保存失败：${(error as Error).message}`)
+  } finally {
+    savingTuning.value = false
+  }
 }
 
 async function refreshAgents(): Promise<void> {
@@ -142,7 +186,11 @@ async function launch(): Promise<void> {
 }
 
 async function copyCommand(): Promise<void> {
-  const command = primaryCli.value?.found ? primaryCli.value.command : agent.value?.launchCommand || ''
+  const command =
+    previewCommand.value ||
+    (primaryCli.value?.found ? primaryCli.value.command : '') ||
+    agent.value?.launchCommand ||
+    ''
   if (!command) return
   try {
     await navigator.clipboard.writeText(command)
@@ -314,6 +362,69 @@ onBeforeUnmount(() => {
           </div>
         </section>
       </div>
+
+      <section class="panel agent-tuning">
+        <header class="panel__head">
+          <h3 class="panel__title">模型与档位</h3>
+          <span class="text-muted">{{ tuning?.hint || '选择后写进启动命令，留空就用 CLI 自己的默认' }}</span>
+        </header>
+        <div class="panel__body agent-tuning__body">
+          <div class="tuning-row">
+            <span class="tuning-label">模型</span>
+            <el-select
+              :model-value="currentSettings.model"
+              class="tuning-select"
+              filterable
+              allow-create
+              clearable
+              default-first-option
+              :disabled="!tuning?.modelSupported || savingTuning"
+              :placeholder="tuning?.modelSupported ? 'CLI 默认（不指定）' : '该 CLI 不支持指定模型'"
+              @update:model-value="
+                (value: string | number | boolean | undefined) => saveTuning({ model: value ? String(value) : '' })
+              "
+            >
+              <el-option
+                v-for="item in tuning?.models ?? []"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </el-select>
+            <span v-if="tuning?.detectedModel" class="text-muted tuning-note">
+              CLI 配置里的默认：<code class="mono">{{ tuning.detectedModel }}</code>
+            </span>
+          </div>
+
+          <div class="tuning-row">
+            <span class="tuning-label">档位</span>
+            <el-select
+              :model-value="currentSettings.effort"
+              class="tuning-select"
+              clearable
+              :disabled="!tuning?.effortSupported || savingTuning"
+              :placeholder="tuning?.effortSupported ? '默认（不指定）' : '该 CLI 不支持档位参数'"
+              @update:model-value="
+                (value: string | number | boolean | undefined) => saveTuning({ effort: value ? String(value) : '' })
+              "
+            >
+              <el-option
+                v-for="item in tuning?.efforts ?? []"
+                :key="item.value"
+                :label="item.label"
+                :value="item.value"
+              />
+            </el-select>
+            <span class="text-muted tuning-note">
+              档位越高推理越细、越慢；不同 CLI 的档位名不一样。
+            </span>
+          </div>
+
+          <p class="agent-hint">
+            启动命令预览：<code class="mono">{{ previewCommand || '—' }}</code>
+          </p>
+        </div>
+      </section>
 
       <section v-if="agentId === 'dsh'" class="panel dsh-credentials">
         <header class="panel__head">
@@ -765,5 +876,45 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   background: var(--bg-subtle);
   font-size: 11px;
+}
+
+/* 模型 / 档位设置 */
+.agent-tuning {
+  margin-top: 0;
+}
+
+.agent-tuning__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tuning-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tuning-label {
+  flex: none;
+  width: 56px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.tuning-select {
+  width: 280px;
+  max-width: 100%;
+}
+
+.tuning-note {
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.agent-tuning .agent-hint code {
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 </style>

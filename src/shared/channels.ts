@@ -120,7 +120,10 @@ export const IPC = {
     saveDshApiKey: 'agent:save-dsh-key',
     pushDshChat: 'agent:push-dsh-chat',
     openDir: 'agent:open-dir',
-    launch: 'agent:launch'
+    launch: 'agent:launch',
+    settings: 'agent:settings',
+    saveSettings: 'agent:save-settings',
+    previewCommand: 'agent:preview-command'
   },
   spineWorkbench: {
     status: 'spine-workbench:status',

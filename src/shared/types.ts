@@ -730,6 +730,36 @@ export interface AgentInfo {
     install: AgentDirEntry[]
   }
   process: AgentProcessInfo
+  /** 能否从命令行指定模型 / 档位，以及候选值 */
+  tuning: AgentTuning
+}
+
+/** 「模型 / 档位」下拉里的一个候选 */
+export interface AgentTuningOption {
+  value: string
+  label: string
+}
+
+/**
+ * Agent 的运行参数能力：
+ * 各 CLI 的 flag 不一样（codex 用 -m + -c model_reasoning_effort，
+ * claude 用 --model + --effort），所以候选值和是否支持由主进程给出。
+ */
+export interface AgentTuning {
+  modelSupported: boolean
+  effortSupported: boolean
+  models: AgentTuningOption[]
+  efforts: AgentTuningOption[]
+  /** 从 CLI 自己的配置文件里读到的默认模型（读不到为空） */
+  detectedModel: string
+  /** 不支持时的说明（dsh 这类模型由 profile / 配置决定的 Agent） */
+  hint: string
+}
+
+/** 落库的每个 Agent 的运行设置；空字符串 = 用 CLI 自己的默认 */
+export interface AgentRunSettings {
+  model: string
+  effort: string
 }
 
 export interface AgentLaunchResult {
@@ -769,6 +799,12 @@ export interface AgentApi {
   openDir(target: string): Promise<{ ok: boolean; message?: string }>
   launch(id: string): Promise<AgentLaunchResult>
   runTask(input: AgentRunInput): Promise<AgentRunResult>
+  /** 所有 Agent 的运行设置（模型 / 档位） */
+  settings(): Promise<Record<string, AgentRunSettings>>
+  /** 保存某个 Agent 的模型 / 档位，返回最新全量设置 */
+  saveSettings(id: string, settings: AgentRunSettings): Promise<Record<string, AgentRunSettings>>
+  /** 带上当前设置后真正会执行的启动命令（含参数） */
+  previewCommand(id: string): Promise<string>
   /** DSH CLI 凭据状态（API Key / 当前桌面会话 id） */
   dshCliStatus(): Promise<DshCliStatus>
   /** 写入 DSH CLI 使用的 DeepSeek API Key（自动备份 credentials 文件） */

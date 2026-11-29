@@ -50,3 +50,9 @@ npm run setup:ocr  # 本地大模型推理依赖（torch/transformers，装在 r
 - 模型权重（1.7GB）不进仓库，缺失的 `config.json` / tokenizer 可由页面「补齐配置与分词器」从 ModelScope 拉取
 - 流程编辑器（`views/gamedev/editor.vue`）里的「OCR 识别」节点走同一套 IPC（`window.api.localModel.infer`），支持上游图片节点 / 抽帧 / 批量处理 / 图片保存的产出
 - 新增节点类型时别忘了 `src/main/services/gamedev.ts` 的 `normalizeFlow`：它按白名单裁剪 `config`，漏写的字段存盘后会被丢掉
+
+## Agent 管理（模型 / 档位）
+
+- 设置存在 `database.json` 的 `agentSettings`（键是 agent id，字段 `model` / `effort`，空串 = CLI 默认）
+- 各 CLI 的 flag 差异集中在 `src/main/services/agents.ts` 的 `buildAgentArgs`：codex 用 `-m` + `-c model_reasoning_effort=`，claude 用 `--model` + `--effort`，opencode 用 `--model`
+- 「启动 CLI」「复制启动命令」和后台派发任务都会带上这些参数；新增 Agent 时同时补 `DEFINITIONS`、`agentTuning`、`buildAgentArgs` 和前端 `AGENT_META`

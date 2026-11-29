@@ -5,7 +5,16 @@ import { execFile, spawn } from 'node:child_process'
 import { shell } from 'electron'
 import { log } from '../logger'
 import { getLlmApiKeyPlain } from './llm'
-import type { AgentInfo, AgentLaunchResult, AgentRunInput, AgentRunResult } from '../../shared/types'
+import { getAgentSettings, saveAgentSettings } from '../store'
+import type {
+  AgentInfo,
+  AgentLaunchResult,
+  AgentRunInput,
+  AgentRunResult,
+  AgentRunSettings,
+  AgentTuning,
+  AgentTuningOption
+} from '../../shared/types'
 
 /**
  * Agent 管理：检测本机的几个编码 Agent（DeepSeek Harness / Codex / ZCode）
@@ -65,6 +74,20 @@ const DEFINITIONS: AgentDefinition[] = [
       'C:\\Program Files\\WindowsApps'
     ],
     launchCommand: 'codex'
+  },
+  {
+    id: 'claude',
+    name: 'Claude Code',
+    description: 'Anthropic 的终端编码 Agent（Claude Code CLI），支持自定义 Anthropic 兼容端点。',
+    cliNames: ['claude', 'claude.cmd'],
+    processPatterns: ['claude.exe', 'claude-code'],
+    configCandidates: [path.join(HOME, '.claude'), path.join(HOME, '.config', 'claude')],
+    installCandidates: [
+      path.join(LOCALAPPDATA, 'Programs', 'claude'),
+      path.join(HOME, '.local', 'bin'),
+      path.join(APPDATA, 'npm', 'node_modules', '@anthropic-ai', 'claude-code')
+    ],
+    launchCommand: 'claude'
   },
   {
     id: 'opencode',
@@ -213,6 +236,178 @@ function findFirstExisting(candidates: string[]): { path: string; exists: boolea
   return results
 }
 
+/* ---------------------------- 模型 / 档位（运行参数） ---------------------------- */
+
+const EFFORTS_STANDARD: AgentTuningOption[] = [
+  { value: 'low', label: '低 · 快，省 token' },
+  { value: 'medium', label: '中 · 默认' },
+  { value: 'high', label: '高 · 推理更细' }
+]
+
+const EFFORTS_CLAUDE: AgentTuningOption[] = [
+  ...EFFORTS_STANDARD,
+  { value: 'xhigh', label: '极高' },
+  { value: 'max', label: '最大 · 最慢最稳' }
+]
+
+/** 各 CLI 的常见模型候选；真正的「默认值」从它自己的配置里读 */
+const MODEL_PRESETS: Record<string, string[]> = {
+  codex: ['gpt-5.1-codex-max', 'gpt-5.1-codex', 'gpt-5.1', 'gpt-5-codex', 'deepseek-flash'],
+  claude: ['opus', 'sonnet', 'haiku'],
+  opencode: ['anthropic/claude-sonnet-4', 'openai/gpt-5.1', 'deepseek/deepseek-chat'],
+  dsh: [],
+  zcode: []
+}
+
+function readTextFile(file: string): string {
+  try {
+    return fs.readFileSync(file, 'utf-8')
+  } catch {
+    return ''
+  }
+}
+
+/** 从各 CLI 自己的配置里读默认模型，放到下拉第一项 */
+function detectConfiguredModel(id: string): string {
+  if (id === 'codex') {
+    const text = readTextFile(path.join(HOME, '.codex', 'config.toml'))
+    return /^\s*model\s*=\s*"([^"]+)"/m.exec(text)?.[1] ?? ''
+  }
+  if (id === 'claude') {
+    try {
+      const parsed = JSON.parse(readTextFile(path.join(HOME, '.claude', 'settings.json'))) as {
+        model?: string
+        env?: Record<string, string>
+      }
+      return String(parsed.env?.ANTHROPIC_MODEL ?? parsed.model ?? '')
+    } catch {
+      return ''
+    }
+  }
+  if (id === 'opencode') {
+    try {
+      const parsed = JSON.parse(
+        readTextFile(path.join(HOME, '.config', 'opencode', 'opencode.json'))
+      ) as { model?: string }
+      return String(parsed.model ?? '')
+    } catch {
+      return ''
+    }
+  }
+  return ''
+}
+
+function agentTuning(id: string): AgentTuning {
+  const detectedModel = detectConfiguredModel(id)
+  const models: AgentTuningOption[] = []
+  if (detectedModel) {
+    models.push({ value: detectedModel, label: `${detectedModel}（CLI 当前配置）` })
+  }
+  for (const preset of MODEL_PRESETS[id] ?? []) {
+    if (preset === detectedModel) continue
+    models.push({ value: preset, label: preset })
+  }
+  switch (id) {
+    case 'codex':
+      return {
+        modelSupported: true,
+        effortSupported: true,
+        models,
+        efforts: EFFORTS_STANDARD,
+        detectedModel,
+        hint: '启动参数：-m <模型> -c model_reasoning_effort=<档位>'
+      }
+    case 'claude':
+      return {
+        modelSupported: true,
+        effortSupported: true,
+        models,
+        efforts: EFFORTS_CLAUDE,
+        detectedModel,
+        hint: '启动参数：--model <模型> --effort <档位>'
+      }
+    case 'opencode':
+      return {
+        modelSupported: true,
+        effortSupported: false,
+        models,
+        efforts: [],
+        detectedModel,
+        hint: '模型格式 provider/model，#variant 可以直接写在模型里'
+      }
+    case 'dsh':
+      return {
+        modelSupported: false,
+        effortSupported: false,
+        models,
+        efforts: [],
+        detectedModel,
+        hint: 'dsh 不提供 -m 参数，模型由 profile / 配置决定'
+      }
+    default:
+      return {
+        modelSupported: false,
+        effortSupported: false,
+        models,
+        efforts: [],
+        detectedModel,
+        hint: '该 CLI 未提供模型 / 档位参数'
+      }
+  }
+}
+
+/** 把设置翻译成 CLI 参数（各 Agent 的 flag 不同，集中在这里维护） */
+function buildAgentArgs(id: string, settings: AgentRunSettings): string[] {
+  const model = (settings.model ?? '').trim()
+  const effort = (settings.effort ?? '').trim()
+  switch (id) {
+    case 'codex': {
+      const args: string[] = []
+      if (model) args.push('-m', model)
+      if (effort) args.push('-c', `model_reasoning_effort=${effort}`)
+      return args
+    }
+    case 'claude': {
+      const args: string[] = []
+      if (model) args.push('--model', model)
+      if (effort) args.push('--effort', effort)
+      return args
+    }
+    case 'opencode':
+      return model ? ['--model', model] : []
+    default:
+      return []
+  }
+}
+
+function settingOf(id: string): AgentRunSettings {
+  return getAgentSettings()[id] ?? { model: '', effort: '' }
+}
+
+function quoteArg(value: string): string {
+  return /[\s"]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value
+}
+
+/** 页面展示 / 复制用：带参数的启动命令（不含完整安装路径） */
+export function previewAgentCommand(id: string): string {
+  const definition = DEFINITIONS.find((item) => item.id === id)
+  if (!definition) return ''
+  const args = buildAgentArgs(id, settingOf(id))
+  return [definition.launchCommand, ...args.map(quoteArg)].join(' ')
+}
+
+export function listAgentSettings(): Record<string, AgentRunSettings> {
+  return getAgentSettings()
+}
+
+export function updateAgentSettings(
+  id: string,
+  settings: AgentRunSettings
+): Record<string, AgentRunSettings> {
+  log('info', 'Agent 运行设置', `${id} → model=${settings.model || '(默认)'} effort=${settings.effort || '(默认)'}`)
+  return saveAgentSettings(id, settings)
+}
+
 export async function listAgents(): Promise<AgentInfo[]> {
   const processes = await runningProcesses()
   const list: AgentInfo[] = []
@@ -241,7 +436,8 @@ export async function listAgents(): Promise<AgentInfo[]> {
         running: matched.length > 0,
         pids: matched.map((item) => item.pid),
         names: [...new Set(matched.map((item) => item.name))]
-      }
+      },
+      tuning: agentTuning(definition.id)
     })
   }
   return list
@@ -262,6 +458,7 @@ export async function openAgentDir(target: string): Promise<{ ok: boolean; messa
 const RUN_ARGS: Record<string, string[]> = {
   dsh: ['headless'],
   codex: ['exec'],
+  claude: ['-p'],
   opencode: ['run'],
   zcode: ['-p']
 }
@@ -443,6 +640,8 @@ export function runAgent(input: AgentRunInput): Promise<AgentRunResult> {
       return
     }
     const runArgs = [...launcher.prefixArgs, ...(RUN_ARGS[definition.id] ?? ['--help'])]
+    // 模型 / 档位：各 CLI 的 flag 不同，统一由 buildAgentArgs 翻译
+    runArgs.push(...buildAgentArgs(definition.id, settingOf(definition.id)))
     // dsh：如果本应用运行在某个 DSH 桌面会话里，把任务追加进那个会话（推送给正在运行的桌面会话执行）
     // 只有桌面版自带的新版 CLI 才能读取新版会话事件；PATH 里的旧版会拒绝
     if (definition.id === 'dsh' && launcher.bundled && process.env.DSH_SESSION_ID) {
@@ -520,18 +719,29 @@ export async function launchAgent(id: string): Promise<AgentLaunchResult> {
   if (!cli) {
     return { ok: false, message: `没有在 PATH 里找到 ${definition.cliNames[0]}，可在系统终端里手动启动` }
   }
+  const args = buildAgentArgs(id, settingOf(id))
+  const argText = args.map((item) => `"${item}"`).join(' ')
   const lowerCli = cli.path.toLowerCase()
   const command = lowerCli.endsWith('.ps1')
-    ? `powershell -NoProfile -NoExit -Command & '${cli.path}'`
-    : `"${cli.path}"`
+    ? `powershell -NoProfile -NoExit -Command & '${cli.path}' ${argText}`.trim()
+    : `"${cli.path}" ${argText}`.trim()
   try {
     spawn('cmd.exe', ['/c', 'start', '""', 'cmd.exe', '/k', command], {
       windowsHide: false,
       detached: true,
       stdio: 'ignore'
     }).unref()
-    log('info', '启动 Agent CLI', `${definition.name} → ${cli.path}`)
-    return { ok: true, message: `已在新终端启动：${cli.path}` }
+    log(
+      'info',
+      '启动 Agent CLI',
+      `${definition.name} → ${cli.path} ${args.join(' ')}`.trim()
+    )
+    return {
+      ok: true,
+      message: args.length
+        ? `已在新终端启动：${definition.launchCommand} ${args.join(' ')}`
+        : `已在新终端启动：${cli.path}`
+    }
   } catch (error) {
     return { ok: false, message: (error as Error).message }
   }

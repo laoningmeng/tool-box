@@ -64,7 +64,15 @@ import {
   removeMediaMany,
   syncMediaFromHistory
 } from './services/media'
-import { launchAgent, listAgents, openAgentDir, runAgent } from './services/agents'
+import {
+  launchAgent,
+  listAgents,
+  listAgentSettings,
+  openAgentDir,
+  previewAgentCommand,
+  runAgent,
+  updateAgentSettings
+} from './services/agents'
 import { getDshCliStatus, saveDshApiKey } from './services/dsh-cli'
 import { pushToDshChat } from './services/dsh-chat'
 import { runHttpRequest } from './services/gamedev-http'
@@ -132,6 +140,7 @@ import type {
   AgentTaskInput,
   AgentTaskStatus,
   AgentRunInput,
+  AgentRunSettings,
   GameComfyRunInput,
   GameHttpRequestInput,
   GameFileCopyInput,
@@ -502,6 +511,11 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.agent.list, () => listAgents())
   ipcMain.handle(IPC.agent.openDir, (_event, target: string) => openAgentDir(target))
   ipcMain.handle(IPC.agent.launch, (_event, id: string) => launchAgent(id))
+  ipcMain.handle(IPC.agent.settings, () => listAgentSettings())
+  ipcMain.handle(IPC.agent.saveSettings, (_event, id: string, settings: AgentRunSettings) =>
+    updateAgentSettings(id, settings)
+  )
+  ipcMain.handle(IPC.agent.previewCommand, (_event, id: string) => previewAgentCommand(id))
   ipcMain.handle(IPC.agent.runTask, (_event, input: AgentRunInput) => runAgent(input))
   ipcMain.handle(IPC.agent.dshCliStatus, () => getDshCliStatus())
   ipcMain.handle(IPC.agent.saveDshApiKey, (_event, apiKey: string) => saveDshApiKey(apiKey))
