@@ -295,6 +295,7 @@ export type GameFlowNodeType =
   | 'webhook'
   | 'subflow'
   | 'delay'
+  | 'preview'
   | 'end'
 
 export interface GameFlowNodeConfig {
@@ -390,6 +391,12 @@ export interface GameFlowNodeConfig {
   /** subflow：被调用的子流程 id / 名称 */
   subflowId?: string
   subflowName?: string
+  /** preview：预览来源（汇总上游结果 / 直接选一个本地文件） */
+  previewSource?: 'upstream' | 'file'
+  /** preview：直接预览的本地文件路径（txt / md / 图片） */
+  previewFile?: string
+  /** preview：运行到该节点时自动弹出预览窗口 */
+  previewAutoOpen?: boolean
 }
 
 export interface GameFlowNode {
@@ -503,6 +510,31 @@ export interface GameTextSaveResult {
   canceled?: boolean
   path?: string
   bytes?: number
+  error?: string
+}
+
+/** 结果预览：可预览的资源类型 */
+export type GamePreviewKind = 'text' | 'markdown' | 'image'
+
+export interface GamePreviewPickResult {
+  ok: boolean
+  canceled?: boolean
+  file?: GameFlowFile
+  error?: string
+}
+
+export interface GamePreviewReadResult {
+  ok: boolean
+  path?: string
+  name?: string
+  kind?: GamePreviewKind
+  /** 文本 / Markdown 内容 */
+  text?: string
+  /** 图片 data URL */
+  dataUrl?: string
+  bytes?: number
+  /** 文本被截断（超大文件只读前 2MB） */
+  truncated?: boolean
   error?: string
 }
 
@@ -698,6 +730,10 @@ export interface GameDevApi {
   /** 保存文本（OCR 结果等）：给 dir 就直接写进去，否则弹保存对话框 */
   saveTextTo(input: GameTextSaveInput): Promise<GameTextSaveResult>
   listImages(dir: string): Promise<GameFlowFile[]>
+  /** 结果预览：选一个可预览的本地文件（txt / md / 图片） */
+  pickPreviewFile(): Promise<GamePreviewPickResult>
+  /** 结果预览：读取文件内容（文本 / Markdown 返回 text，图片返回 dataUrl） */
+  readPreviewFile(filePath: string): Promise<GamePreviewReadResult>
 }
 
 /** Agent 管理：本机编码 Agent 的检测结果 */

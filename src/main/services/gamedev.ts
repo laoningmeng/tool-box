@@ -117,7 +117,13 @@ function normalizeFlow(flow: GameFlow): GameFlow {
         webhookToken: String(node.config?.webhookToken ?? '').slice(0, 80),
         webhookAutoRun: node.config?.webhookAutoRun !== false,
         subflowId: String(node.config?.subflowId ?? '').slice(0, 120),
-        subflowName: String(node.config?.subflowName ?? '').slice(0, 120)
+        subflowName: String(node.config?.subflowName ?? '').slice(0, 120),
+        // 结果预览：来源（上游汇总 / 本地文件）+ 文件路径 + 运行时自动弹窗
+        previewSource: (node.config?.previewSource === 'file' ? 'file' : 'upstream') as
+          | 'upstream'
+          | 'file',
+        previewFile: String(node.config?.previewFile ?? '').slice(0, 1000),
+        previewAutoOpen: node.config?.previewAutoOpen !== false
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

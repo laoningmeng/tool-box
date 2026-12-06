@@ -6,6 +6,8 @@ import type {
   GameFileCopyResult,
   GameFilePickResult,
   GameFlowFile,
+  GamePreviewPickResult,
+  GamePreviewReadResult,
   GameTextSaveInput,
   GameTextSaveResult
 } from '../../shared/types'
@@ -74,6 +76,122 @@ export function copyFiles(input: GameFileCopyInput): GameFileCopyResult {
 }
 
 const TEXT_MAX = 8 * 1024 * 1024
+
+/* ----------------------------- 结果预览：读文件 ----------------------------- */
+
+const PREVIEW_TEXT_MAX = 2 * 1024 * 1024
+const PREVIEW_IMAGE_MAX = 30 * 1024 * 1024
+const PREVIEW_IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg', '.avif']
+const PREVIEW_MARKDOWN_EXTS = ['.md', '.markdown', '.mdx']
+const PREVIEW_TEXT_EXTS = [
+  '.txt',
+  '.log',
+  '.json',
+  '.csv',
+  '.tsv',
+  '.yml',
+  '.yaml',
+  '.ini',
+  '.xml',
+  '.html',
+  '.css',
+  '.js',
+  '.ts',
+  '.py',
+  '.sql'
+]
+
+function previewImageMime(name: string): string {
+  const lower = name.toLowerCase()
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
+  if (lower.endsWith('.webp')) return 'image/webp'
+  if (lower.endsWith('.gif')) return 'image/gif'
+  if (lower.endsWith('.bmp')) return 'image/bmp'
+  if (lower.endsWith('.svg')) return 'image/svg+xml'
+  if (lower.endsWith('.avif')) return 'image/avif'
+  return 'image/png'
+}
+
+/** 选一个可预览的文件（结果预览节点用） */
+export async function pickPreviewFile(window: BrowserWindow | null): Promise<GamePreviewPickResult> {
+  const options: Electron.OpenDialogOptions = {
+    title: '选择要预览的文件',
+    properties: ['openFile'],
+    filters: [
+      { name: '文本 / Markdown', extensions: ['txt', 'md', 'markdown', 'mdx', 'log', 'json', 'csv', 'yml', 'yaml'] },
+      { name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'avif'] },
+      { name: '所有文件', extensions: ['*'] }
+    ]
+  }
+  const result = window
+    ? await dialog.showOpenDialog(window, options)
+    : await dialog.showOpenDialog(options)
+  if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true }
+  const filePath = result.filePaths[0]
+  try {
+    const stat = fs.statSync(filePath)
+    if (!stat.isFile()) return { ok: false, error: '选择的不是文件' }
+    return {
+      ok: true,
+      file: { path: filePath, name: path.basename(filePath), size: stat.size }
+    }
+  } catch (error) {
+    return { ok: false, error: (error as Error).message }
+  }
+}
+
+/**
+ * 读取可预览的资源：
+ * - 图片（png / jpg / webp / gif / bmp / svg / avif）→ dataUrl
+ * - Markdown（md / markdown / mdx）→ 原文，渲染交给前端
+ * - 文本（txt / log / json / csv / yaml …）→ 原文
+ */
+export function readPreviewFile(filePath: string): GamePreviewReadResult {
+  const target = String(filePath ?? '').trim()
+  if (!target) return { ok: false, error: '没有文件路径' }
+  try {
+    const stat = fs.statSync(target)
+    if (!stat.isFile()) return { ok: false, error: `不是文件：${target}` }
+    const name = path.basename(target)
+    const ext = path.extname(name).toLowerCase()
+
+    if (PREVIEW_IMAGE_EXTS.includes(ext)) {
+      if (stat.size > PREVIEW_IMAGE_MAX) return { ok: false, error: '图片超过 30MB，换张小一点的' }
+      const buffer = fs.readFileSync(target)
+      return {
+        ok: true,
+        path: target,
+        name,
+        kind: 'image',
+        dataUrl: `data:${previewImageMime(name)};base64,${buffer.toString('base64')}`,
+        bytes: stat.size
+      }
+    }
+
+    if (PREVIEW_MARKDOWN_EXTS.includes(ext) || PREVIEW_TEXT_EXTS.includes(ext)) {
+      const markdown = PREVIEW_MARKDOWN_EXTS.includes(ext)
+      const truncated = stat.size > PREVIEW_TEXT_MAX
+      const buffer = fs.readFileSync(target)
+      const slice = truncated ? buffer.subarray(0, PREVIEW_TEXT_MAX) : buffer
+      return {
+        ok: true,
+        path: target,
+        name,
+        kind: markdown ? 'markdown' : 'text',
+        text: slice.toString('utf-8'),
+        bytes: stat.size,
+        truncated
+      }
+    }
+
+    return {
+      ok: false,
+      error: `不支持的文件类型：${ext || '（无扩展名）'}，支持 txt / md / json 等文本和 png / jpg / webp 等图片`
+    }
+  } catch (error) {
+    return { ok: false, error: `读取失败：${(error as Error).message}` }
+  }
+}
 
 /**
  * 保存文本（OCR 结果等）。

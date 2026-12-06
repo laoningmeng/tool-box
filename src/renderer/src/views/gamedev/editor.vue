@@ -15,7 +15,8 @@ import {
   MagicStick,
   Plus,
   Promotion,
-  VideoPlay
+  VideoPlay,
+  View
 } from '@element-plus/icons-vue'
 import type {
   AgentInfo,
@@ -31,6 +32,7 @@ import type {
   GameFlowNode,
   GameFlowNodeType
 } from '@shared/types'
+import { renderMarkdown } from '@renderer/utils/markdown'
 
 /** 游戏开发 · 流程编辑器：可拖拽节点组件（逻辑 / 集成 / 工具 / Agent），连线 + 运行派发 */
 const route = useRoute()
@@ -268,6 +270,15 @@ const NODE_DEFS: NodeDef[] = [
     }
   },
   {
+    type: 'preview',
+    label: '结果预览',
+    color: '#d946ef',
+    desc: '直接预览 txt / Markdown / 图片结果（可汇总上游节点产出）',
+    group: '工具',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { previewSource: 'upstream', previewFile: '', previewAutoOpen: true }
+  },
+  {
     type: 'delay',
     label: '延时等待',
     color: '#64748b',
@@ -381,6 +392,21 @@ const ocrResults = ref<
     }
   >
 >({})
+/** LLM 节点返回的文本（结果预览节点汇总用） */
+const llmResults = ref<Record<string, { text: string; model: string }>>({})
+/** 结果预览节点：节点 id → 可预览的条目（文本 / Markdown / 图片） */
+interface PreviewItem {
+  name: string
+  path: string
+  kind: 'text' | 'markdown' | 'image'
+  text?: string
+  dataUrl?: string
+}
+const previewResults = ref<Record<string, { items: PreviewItem[]; at: number }>>({})
+const previewDialogVisible = ref(false)
+const previewDialogNodeId = ref('')
+const previewActiveIndex = ref(0)
+const previewLoading = ref(false)
 /** OCR 任务预设（从本地模型后端拉，避免前端再抄一份提示词） */
 const ocrPresets = ref<Array<{ key: string; label: string; prompt: string }>>([])
 const ocrRuntimeState = ref('')
@@ -1139,6 +1165,29 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
           : node.config.imageSaveDir
             ? '已设置输出目录'
             : '（未设置输出目录）'
+      }
+    }
+    case 'preview': {
+      const result = previewResults.value[node.id]
+      if (result?.items.length) {
+        const images = result.items.filter((item) => item.kind === 'image').length
+        const texts = result.items.length - images
+        return {
+          title: `已收集 ${result.items.length} 项`,
+          sub:
+            [texts ? `${texts} 个文本` : '', images ? `${images} 张图片` : '']
+              .filter(Boolean)
+              .join(' · ') || '点击卡片预览'
+        }
+      }
+      return {
+        title: node.config.previewSource === 'file' ? '本地文件预览' : '汇总上游结果',
+        sub:
+          node.config.previewSource === 'file'
+            ? node.config.previewFile
+              ? fileBaseName(node.config.previewFile)
+              : '（还没选文件）'
+            : '支持文本 / Markdown / 图片'
       }
     }
     case 'image':
@@ -2025,6 +2074,243 @@ async function openImageSavePreview(node: GameFlowNode): Promise<void> {
   savePreviewVisible.value = true
 }
 
+/* ------------------------------ 结果预览节点 ------------------------------ */
+
+const previewItems = computed<PreviewItem[]>(
+  () => previewResults.value[previewDialogNodeId.value]?.items ?? []
+)
+const previewActiveItem = computed<PreviewItem | null>(
+  () => previewItems.value[previewActiveIndex.value] ?? null
+)
+const previewActiveHtml = computed(() =>
+  previewActiveItem.value?.kind === 'markdown'
+    ? renderMarkdown(previewActiveItem.value.text ?? '')
+    : ''
+)
+const previewNodeTitle = computed(
+  () => nodes.value.find((item) => item.id === previewDialogNodeId.value)?.title ?? '结果预览'
+)
+const previewDialogTitle = computed(() =>
+  previewNodeTitle.value && previewNodeTitle.value !== '结果预览'
+    ? `结果预览 · ${previewNodeTitle.value}`
+    : '结果预览'
+)
+
+function showPreviewDialog(nodeId: string): void {
+  previewDialogNodeId.value = nodeId
+  previewActiveIndex.value = 0
+  previewDialogVisible.value = true
+}
+
+/** 节点卡片缩略图：有图片结果就显示第一张 */
+function previewThumb(node: GameFlowNode): string {
+  return previewResults.value[node.id]?.items.find((item) => item.kind === 'image' && item.dataUrl)?.dataUrl ?? ''
+}
+
+async function readPreviewFileIntoItem(
+  filePath: string,
+  fallbackName?: string
+): Promise<PreviewItem | null> {
+  const read = await window.api.gameDev.readPreviewFile(filePath)
+  if (!read.ok || !read.kind) {
+    runLog.value.push(`  ! 读不出预览内容：${read.error ?? filePath}`)
+    return null
+  }
+  return {
+    name: read.name || fallbackName || fileBaseName(filePath),
+    path: read.path || filePath,
+    kind: read.kind,
+    text: read.text,
+    dataUrl: read.dataUrl
+  }
+}
+
+/** 汇总上游节点产出的可预览资源：OCR 文本 / LLM 文本 / 图片 / 抽帧 / 文件 */
+async function collectPreviewItems(node: GameFlowNode, ctx?: RunContext): Promise<PreviewItem[]> {
+  const items: PreviewItem[] = []
+  const seen = new Set<string>()
+  const add = (item: PreviewItem): void => {
+    const key = item.path ? `path:${item.path}` : `name:${item.kind}:${item.name}`
+    if (seen.has(key)) return
+    seen.add(key)
+    items.push(item)
+  }
+  const addFile = async (filePath: string, fallbackName?: string): Promise<void> => {
+    if (!filePath) return
+    const item = await readPreviewFileIntoItem(filePath, fallbackName)
+    if (item) add(item)
+  }
+
+  for (const source of incomingNodes(node, undefined, ctx)) {
+    if (items.length >= 40) break
+    switch (source.type) {
+      case 'ocr': {
+        const result = ocrResults.value[source.id]
+        if (result?.text) {
+          add({
+            name: `${source.title}.md`,
+            path: '',
+            kind: 'markdown',
+            text: result.text
+          })
+        }
+        if (result?.savedPath) await addFile(result.savedPath)
+        break
+      }
+      case 'llm': {
+        const result = llmResults.value[source.id]
+        if (result?.text) {
+          add({ name: `${source.title}.md`, path: '', kind: 'markdown', text: result.text })
+        }
+        break
+      }
+      case 'image': {
+        const kind = source.config.imageKind ?? 'media'
+        const ref = (source.config.imageRef ?? '').trim()
+        if (!ref) break
+        const resolved = await window.api.gameDev.resolveImage({ kind, ref })
+        if (resolved.ok && resolved.dataUrl) {
+          add({
+            name: resolved.name || source.config.imageName || fileBaseName(ref),
+            path: '',
+            kind: 'image',
+            dataUrl: resolved.dataUrl
+          })
+        } else {
+          runLog.value.push(`  ! 图片读取失败：${resolved.error ?? ref}`)
+        }
+        break
+      }
+      case 'imagesave': {
+        for (const imagePath of imageSaveResults.value[source.id]?.paths ?? []) {
+          await addFile(imagePath)
+        }
+        break
+      }
+      case 'frames': {
+        for (const framePath of framesResults.value[source.id]?.files ?? []) {
+          await addFile(framePath)
+        }
+        break
+      }
+      case 'batchcomfy': {
+        for (const imagePath of batchImagePaths.value[source.id] ?? []) {
+          await addFile(imagePath)
+        }
+        break
+      }
+      case 'upload': {
+        for (const file of source.config.files ?? []) {
+          await addFile(file.path, file.name)
+        }
+        break
+      }
+      default:
+        break
+    }
+  }
+  return items.slice(0, 40)
+}
+
+async function loadPreviewItems(node: GameFlowNode, ctx?: RunContext): Promise<PreviewItem[]> {
+  if ((node.config.previewSource ?? 'upstream') === 'file') {
+    const filePath = (node.config.previewFile ?? '').trim()
+    if (!filePath) return []
+    const item = await readPreviewFileIntoItem(filePath)
+    return item ? [item] : []
+  }
+  return collectPreviewItems(node, ctx)
+}
+
+async function runPreviewNode(node: GameFlowNode, ctx?: RunContext): Promise<void> {
+  runLog.value.push(
+    `  · 来源：${(node.config.previewSource ?? 'upstream') === 'file' ? '本地文件' : '上游节点结果'}`
+  )
+  const items = await loadPreviewItems(node, ctx)
+  if (!items.length) {
+    runLog.value.push('  ✗ 没有可预览的内容：先跑通上游节点，或改成「本地文件」模式选一个文件')
+    return
+  }
+  previewResults.value = { ...previewResults.value, [node.id]: { items, at: Date.now() } }
+  const images = items.filter((item) => item.kind === 'image').length
+  runLog.value.push(
+    `  ✓ 可预览 ${items.length} 项（文本 ${items.length - images} / 图片 ${images}）`
+  )
+  if (node.config.previewAutoOpen !== false) showPreviewDialog(node.id)
+}
+
+async function openPreviewDialog(node: GameFlowNode): Promise<void> {
+  if (previewResults.value[node.id]?.items.length) {
+    showPreviewDialog(node.id)
+    return
+  }
+  if ((node.config.previewSource ?? 'upstream') === 'file') {
+    await previewLocalFile(node)
+    return
+  }
+  previewLoading.value = true
+  try {
+    const items = await collectPreviewItems(node)
+    if (!items.length) {
+      ElMessage.warning('还没有可预览的结果：先运行一次流程，或改成「本地文件」模式选一个文件')
+      return
+    }
+    previewResults.value = { ...previewResults.value, [node.id]: { items, at: Date.now() } }
+    showPreviewDialog(node.id)
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+async function pickPreviewFile(): Promise<void> {
+  const node = selectedNode.value
+  if (!node) return
+  const result = await window.api.gameDev.pickPreviewFile()
+  if (!result.ok) {
+    if (result.error) ElMessage.error(result.error)
+    return
+  }
+  node.config.previewSource = 'file'
+  node.config.previewFile = result.file?.path ?? ''
+  markDirty()
+  await previewLocalFile(node)
+}
+
+async function previewLocalFile(node: GameFlowNode): Promise<void> {
+  const filePath = (node.config.previewFile ?? '').trim()
+  if (!filePath) {
+    ElMessage.warning('先选一个文件')
+    return
+  }
+  previewLoading.value = true
+  try {
+    const item = await readPreviewFileIntoItem(filePath)
+    if (!item) {
+      ElMessage.error('这个文件读不出来，换一个试试（支持 txt / md / 图片）')
+      return
+    }
+    previewResults.value = { ...previewResults.value, [node.id]: { items: [item], at: Date.now() } }
+    showPreviewDialog(node.id)
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+async function copyPreviewText(): Promise<void> {
+  const item = previewActiveItem.value
+  if (!item || item.kind === 'image' || !item.text) return
+  try {
+    await navigator.clipboard.writeText(item.text)
+    ElMessage.success('内容已复制')
+  } catch (error) {
+    ElMessage.error(`复制失败：${(error as Error).message}`)
+  }
+}
+
+function openPreviewItem(index: number): void {
+  previewActiveIndex.value = index
+}
+
 async function pushAgentTaskToChat(node: GameFlowNode): Promise<void> {
   const text = (node.config.task || '').trim()
   if (!text) {
@@ -2123,6 +2409,10 @@ async function runLlmNode(node: GameFlowNode): Promise<void> {
     return
   }
   const content = result.content.replace(/\s+/g, ' ').slice(0, 240)
+  llmResults.value = {
+    ...llmResults.value,
+    [node.id]: { text: result.content, model: result.model || node.config.model || '' }
+  }
   runLog.value.push(`  ✓ 返回（${result.model || node.config.model}）：${content}${result.content.length > 240 ? '…' : ''}`)
   if (result.usage) {
     runLog.value.push(`  · tokens：输入 ${result.usage.promptTokens} / 输出 ${result.usage.completionTokens}`)
@@ -2556,6 +2846,9 @@ async function runNode(node: GameFlowNode, depth: number, ctx?: RunContext): Pro
     case 'imagesave':
       await runImageSaveNode(node, ctx)
       break
+    case 'preview':
+      await runPreviewNode(node, ctx)
+      break
     case 'video': {
       runLog.value.push(
         `  · 视频节点：${node.config.videoName || node.config.videoRef || '（未选择）'}`
@@ -2642,6 +2935,8 @@ async function runFlow(initialLog: string | Event = ''): Promise<void> {
   runningNodeId.value = ''
   runLog.value = hint ? [hint] : []
   ocrResults.value = {}
+  llmResults.value = {}
+  previewResults.value = {}
   try {
     if (dirty.value) {
       const saved = await save()
@@ -3041,6 +3336,16 @@ onBeforeUnmount(() => {
                   @pointerdown.stop
                   @click.stop="openFramesPreview(node)"
                 />
+                <img
+                  v-if="node.type === 'preview' && previewThumb(node) && showNodePreview(node)"
+                  :src="previewThumb(node)"
+                  class="node__thumb"
+                  :style="{ height: `${nodePreviewHeight(node)}px` }"
+                  alt=""
+                  title="点击预览结果"
+                  @pointerdown.stop
+                  @click.stop="openPreviewDialog(node)"
+                />
                 <div
                   v-if="node.type === 'video' && videoPreviews[node.id] && showNodePreview(node)"
                   class="node__video"
@@ -3057,7 +3362,7 @@ onBeforeUnmount(() => {
                   <span
                     v-if="
                       !(
-                        (node.type === 'image' || node.type === 'video' || node.type === 'frames') &&
+                        (node.type === 'image' || node.type === 'video' || node.type === 'frames' || node.type === 'preview') &&
                         showNodePreview(node) &&
                         nodeHeight(node) < 160
                       )
@@ -3067,7 +3372,7 @@ onBeforeUnmount(() => {
                     {{ nodeSummary(node).sub }}
                   </span>
                   <span
-                    v-if="!showNodePreview(node) && (node.type === 'image' || node.type === 'video' || node.type === 'frames')"
+                    v-if="!showNodePreview(node) && (node.type === 'image' || node.type === 'video' || node.type === 'frames' || node.type === 'preview')"
                     class="node__preview-hint"
                   >
                     放大节点可预览
@@ -3612,6 +3917,105 @@ onBeforeUnmount(() => {
                   <p v-else class="agent-hint">
                     运行到这个节点会把上游的所有图片保存到指定目录（前缀_序号.png），并作为「图片序列」输出给下游
                     ComfyUI / 批量处理节点。
+                  </p>
+                </template>
+
+                <template v-else-if="selectedNode.type === 'preview'">
+                  <el-form-item label="预览来源">
+                    <el-radio-group
+                      :model-value="selectedNode.config.previewSource || 'upstream'"
+                      @update:model-value="
+                        (value: string | number | boolean | undefined) => {
+                          selectedNode!.config.previewSource = value === 'file' ? 'file' : 'upstream'
+                          markDirty()
+                        }
+                      "
+                    >
+                      <el-radio-button label="upstream">上游结果</el-radio-button>
+                      <el-radio-button label="file">本地文件</el-radio-button>
+                    </el-radio-group>
+                  </el-form-item>
+
+                  <template v-if="selectedNode.config.previewSource === 'file'">
+                    <el-form-item label="文件">
+                      <div class="image-file-row">
+                        <el-button size="small" :icon="View" @click="pickPreviewFile">选择文件…</el-button>
+                        <span class="mono image-file-name" :title="selectedNode.config.previewFile || ''">
+                          {{ selectedNode.config.previewFile || '未选择' }}
+                        </span>
+                      </div>
+                    </el-form-item>
+                    <el-button
+                      size="small"
+                      type="primary"
+                      plain
+                      :loading="previewLoading"
+                      @click="previewLocalFile(selectedNode)"
+                    >
+                      立即预览
+                    </el-button>
+                    <p class="agent-hint">
+                      支持 .txt / .md / .json / .log 等文本，以及 png / jpg / webp / gif / bmp / svg 图片；
+                      选完文件会自动打开预览。
+                    </p>
+                  </template>
+
+                  <template v-else>
+                    <el-form-item label="上游节点">
+                      <span v-if="incomingNodes(selectedNode).length" class="text-muted">
+                        {{
+                          incomingNodes(selectedNode)
+                            .map((item) => `${typeDef(item.type).label}「${item.title}」`)
+                            .join('、')
+                        }}
+                      </span>
+                      <span v-else class="text-muted">
+                        把「OCR 识别 / LLM 大模型 / 图片加载 / 抽帧 / 图片保存 / 文件上传」连到本节点，运行后汇总它们的结果
+                      </span>
+                    </el-form-item>
+                    <el-button
+                      size="small"
+                      type="primary"
+                      plain
+                      :loading="previewLoading"
+                      @click="openPreviewDialog(selectedNode)"
+                    >
+                      立即收集并预览
+                    </el-button>
+                  </template>
+
+                  <el-form-item label="运行时">
+                    <el-switch
+                      :model-value="selectedNode.config.previewAutoOpen !== false"
+                      active-text="自动弹出预览"
+                      size="small"
+                      @update:model-value="
+                        (value: string | number | boolean | undefined) => {
+                          selectedNode!.config.previewAutoOpen = Boolean(value)
+                          markDirty()
+                        }
+                      "
+                    />
+                  </el-form-item>
+
+                  <div v-if="previewResults[selectedNode.id]?.items.length" class="preview-result">
+                    <div class="preview-result__head">
+                      <strong>已收集 {{ previewResults[selectedNode.id].items.length }} 项</strong>
+                      <el-button size="small" type="primary" plain @click="showPreviewDialog(selectedNode.id)">
+                        打开预览
+                      </el-button>
+                    </div>
+                    <ul class="preview-result__list">
+                      <li v-for="(item, index) in previewResults[selectedNode.id].items.slice(0, 8)" :key="index">
+                        <span class="preview-kind" :class="`is-${item.kind}`">
+                          {{ item.kind === 'image' ? '图片' : item.kind === 'markdown' ? 'MD' : '文本' }}
+                        </span>
+                        <span class="mono preview-result__name" :title="item.path || item.name">{{ item.name }}</span>
+                      </li>
+                    </ul>
+                  </div>
+                  <p v-else class="agent-hint">
+                    运行时汇总上游结果：文本 / Markdown 直接渲染，图片直接显示；也可以切到「本地文件」随手预览一个文件。
                   </p>
                 </template>
 
@@ -4284,6 +4688,63 @@ onBeforeUnmount(() => {
       <el-empty v-else description="还没有可预览的图片" :image-size="60" />
       <template #footer>
         <el-button @click="savePreviewVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="previewDialogVisible"
+      :title="previewDialogTitle"
+      width="920px"
+      append-to-body
+      destroy-on-close
+    >
+      <div v-loading="previewLoading" class="preview-dialog">
+        <template v-if="previewItems.length">
+          <aside class="preview-dialog__side">
+            <button
+              v-for="(item, index) in previewItems"
+              :key="index"
+              type="button"
+              class="preview-dialog__item"
+              :class="{ 'is-active': index === previewActiveIndex }"
+              @click="openPreviewItem(index)"
+            >
+              <span class="preview-kind" :class="`is-${item.kind}`">
+                {{ item.kind === 'image' ? '图片' : item.kind === 'markdown' ? 'MD' : '文本' }}
+              </span>
+              <span class="preview-dialog__name" :title="item.path || item.name">{{ item.name }}</span>
+            </button>
+          </aside>
+          <section class="preview-dialog__body">
+            <template v-if="previewActiveItem">
+              <img
+                v-if="previewActiveItem.kind === 'image'"
+                :src="previewActiveItem.dataUrl"
+                alt="预览"
+                class="preview-dialog__image"
+              />
+              <div
+                v-else-if="previewActiveItem.kind === 'markdown'"
+                class="preview-md"
+                v-html="previewActiveHtml"
+              ></div>
+              <pre v-else class="preview-dialog__text">{{ previewActiveItem.text }}</pre>
+              <p class="preview-dialog__path mono">
+                {{ previewActiveItem.path || '（上游节点运行时结果，未落盘）' }}
+              </p>
+            </template>
+          </section>
+        </template>
+        <el-empty v-else description="还没有可预览的内容" :image-size="60" />
+      </div>
+      <template #footer>
+        <el-button
+          v-if="previewActiveItem && previewActiveItem.kind !== 'image'"
+          @click="copyPreviewText"
+        >
+          复制内容
+        </el-button>
+        <el-button @click="previewDialogVisible = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -5560,6 +6021,306 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 结果预览节点：配置面板里的结果清单 */
+.preview-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 10px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+
+.preview-result__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.preview-result__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.preview-result__list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.preview-result__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+
+.preview-kind {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-tertiary);
+  font-size: 9.5px;
+  line-height: 16px;
+}
+
+.preview-kind.is-markdown {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 30%, transparent);
+  background: var(--info-soft);
+}
+
+.preview-kind.is-image {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.preview-kind.is-text {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 32%, transparent);
+  background: var(--success-soft);
+}
+
+/* 结果预览弹窗 */
+.preview-dialog {
+  display: flex;
+  gap: 14px;
+  min-height: 420px;
+}
+
+.preview-dialog__side {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 212px;
+  max-height: 520px;
+  padding-right: 10px;
+  overflow: auto;
+  border-right: 1px solid var(--border-color);
+}
+
+.preview-dialog__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.preview-dialog__item:hover {
+  background: var(--bg-hover);
+}
+
+.preview-dialog__item.is-active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+
+.preview-dialog__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+}
+
+.preview-dialog__body {
+  flex: 1;
+  min-width: 0;
+  max-height: 520px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: auto;
+}
+
+.preview-dialog__image {
+  max-width: 100%;
+  max-height: 470px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background:
+    repeating-conic-gradient(#1f2937 0% 25%, #0b1220 0% 50%) 50% / 16px 16px;
+}
+
+.preview-dialog__text {
+  margin: 0;
+  padding: 10px;
+  max-height: 470px;
+  overflow: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-primary);
+}
+
+.preview-dialog__path {
+  margin: 0;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  word-break: break-all;
+}
+
+/* Markdown 渲染（结果预览） */
+.preview-md {
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.75;
+  word-break: break-word;
+}
+
+.preview-md h1,
+.preview-md h2,
+.preview-md h3,
+.preview-md h4,
+.preview-md h5,
+.preview-md h6 {
+  margin: 16px 0 8px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.preview-md h1 {
+  font-size: 20px;
+}
+
+.preview-md h2 {
+  font-size: 17px;
+}
+
+.preview-md h3 {
+  font-size: 15px;
+}
+
+.preview-md h4,
+.preview-md h5,
+.preview-md h6 {
+  font-size: 13px;
+}
+
+.preview-md > :first-child {
+  margin-top: 0;
+}
+
+.preview-md p {
+  margin: 8px 0;
+}
+
+.preview-md ul,
+.preview-md ol {
+  margin: 8px 0;
+  padding-left: 22px;
+}
+
+.preview-md li {
+  margin: 2px 0;
+}
+
+.preview-md code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.preview-md pre.md-pre {
+  margin: 10px 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+}
+
+.preview-md pre.md-pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.preview-md blockquote {
+  margin: 10px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--accent-border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.preview-md hr {
+  margin: 14px 0;
+  border: none;
+  border-top: 1px solid var(--border-color);
+}
+
+.preview-md a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.preview-md a:hover {
+  text-decoration: underline;
+}
+
+.preview-md img {
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+}
+
+.preview-md table {
+  width: 100%;
+  margin: 10px 0;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.preview-md th,
+.preview-md td {
+  padding: 5px 8px;
+  border: 1px solid var(--border-color);
+  text-align: left;
+  vertical-align: top;
+}
+
+.preview-md th {
+  background: var(--bg-subtle);
+  font-weight: 600;
 }
 
 @media (max-width: 1200px) {

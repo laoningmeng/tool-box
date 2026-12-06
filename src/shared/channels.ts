@@ -111,7 +111,9 @@ export const IPC = {
     extractFrames: 'game-dev:extract-frames',
     saveImageTo: 'game-dev:save-image-to',
     saveTextTo: 'game-dev:save-text-to',
-    listImages: 'game-dev:list-images'
+    listImages: 'game-dev:list-images',
+    pickPreviewFile: 'game-dev:pick-preview-file',
+    readPreviewFile: 'game-dev:read-preview-file'
   },
   agent: {
     list: 'agent:list',
