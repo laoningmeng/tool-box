@@ -123,7 +123,10 @@ function normalizeFlow(flow: GameFlow): GameFlow {
           | 'upstream'
           | 'file',
         previewFile: String(node.config?.previewFile ?? '').slice(0, 1000),
-        previewAutoOpen: node.config?.previewAutoOpen !== false
+        previewAutoOpen: node.config?.previewAutoOpen !== false,
+        // 自定义组件：只存组件 id + 显示名，提示词从组件库里取（AI 生成 / 手写共用）
+        customId: String(node.config?.customId ?? '').slice(0, 120),
+        customName: String(node.config?.customName ?? '').slice(0, 60)
       }
     }))
   const ids = new Set(nodes.map((node) => node.id))

@@ -12,12 +12,13 @@ import { log } from '../logger'
 /**
  * LLM 大模型调用（默认 DeepSeek）
  * - API Key 用 Electron safeStorage 加密后落库，对外只返回掩码
- * - 目前内置 DeepSeek 两个模型：deepseek-chat / deepseek-reasoner，baseUrl 可改（兼容第三方 OpenAI 格式服务）
+ * - 默认模型 DeepSeek V4 Flash；另内置 Chat / Reasoner，baseUrl 可改（兼容第三方 OpenAI 格式服务）
  */
 
 const SECRET_PREFIX = 'enc:v1:'
 const MODELS: LlmModel[] = [
-  { id: 'deepseek-chat', name: 'DeepSeek Chat (V3)', description: '通用对话/写作/编码，速度快' },
+  { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', description: '默认：速度快、成本低，适合流程助手与工具型节点' },
+  { id: 'deepseek-chat', name: 'DeepSeek Chat (V3)', description: '通用对话/写作/编码' },
   { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner (R1)', description: '深度推理，复杂任务更稳' }
 ]
 
@@ -46,7 +47,7 @@ function mask(key: string): string {
 }
 
 function readConfig() {
-  const fallback = { apiKey: '', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' }
+  const fallback = { apiKey: '', baseUrl: 'https://api.deepseek.com', model: MODELS[0].id }
   const stored = getDb().llmConfig
   if (!stored) return fallback
   return { ...fallback, ...stored }
@@ -82,7 +83,7 @@ export function saveLlmConfig(input: LlmConfigInput): LlmConfigView {
   }
   if (input?.model !== undefined) {
     const model = String(input.model).trim()
-    next.model = MODELS.some((item) => item.id === model) ? model : MODELS[0].id
+    next.model = model || MODELS[0].id
   }
   db.llmConfig = next
   persist()
@@ -90,18 +91,30 @@ export function saveLlmConfig(input: LlmConfigInput): LlmConfigView {
   return getLlmConfigView()
 }
 
-export async function llmChat(input: LlmChatInput): Promise<LlmChatResult> {
-  const prompt = String(input?.prompt ?? '').trim()
-  if (!prompt) return { ok: false, content: '', error: '提示词为空' }
+export interface LlmMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+/** 多轮对话（AI 流程助手用）；单轮 llmChat 是它的薄封装 */
+export async function llmChatWithMessages(
+  messages: LlmMessage[],
+  options: { model?: string; temperature?: number } = {}
+): Promise<LlmChatResult> {
+  const list = (Array.isArray(messages) ? messages : []).filter(
+    (item) => item && typeof item.content === 'string' && item.content.trim()
+  )
+  if (!list.length) return { ok: false, content: '', error: '消息为空' }
   const config = readConfig()
   const key = open(config.apiKey)
   if (!key) {
-    return { ok: false, content: '', error: '还没有配置 DeepSeek API Key：在 LLM 节点里点「配置 API Key」' }
+    return {
+      ok: false,
+      content: '',
+      error: '还没有配置 API Key：到「系统设置 → AI 助手」里填一个 DeepSeek Key'
+    }
   }
-  const model = String(input.model || config.model || MODELS[0].id)
-  const messages: Array<{ role: string; content: string }> = []
-  if (input.system) messages.push({ role: 'system', content: input.system })
-  messages.push({ role: 'user', content: prompt })
+  const model = String(options.model || config.model || MODELS[0].id)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 120000)
   try {
@@ -113,8 +126,8 @@ export async function llmChat(input: LlmChatInput): Promise<LlmChatResult> {
       },
       body: JSON.stringify({
         model,
-        messages,
-        temperature: Math.max(0, Math.min(2, Number(input.temperature ?? 0.7))),
+        messages: list,
+        temperature: Math.max(0, Math.min(2, Number(options.temperature ?? 0.7))),
         stream: false
       }),
       signal: controller.signal
@@ -145,4 +158,13 @@ export async function llmChat(input: LlmChatInput): Promise<LlmChatResult> {
   } finally {
     clearTimeout(timer)
   }
+}
+
+export async function llmChat(input: LlmChatInput): Promise<LlmChatResult> {
+  const prompt = String(input?.prompt ?? '').trim()
+  if (!prompt) return { ok: false, content: '', error: '提示词为空' }
+  const messages: LlmMessage[] = []
+  if (input.system) messages.push({ role: 'system', content: input.system })
+  messages.push({ role: 'user', content: prompt })
+  return llmChatWithMessages(messages, { model: input.model, temperature: input.temperature })
 }

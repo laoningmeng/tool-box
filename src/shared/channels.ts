@@ -86,6 +86,14 @@ export const IPC = {
     saveConfig: 'llm:save-config',
     chat: 'llm:chat'
   },
+  ai: {
+    assist: 'ai:assist'
+  },
+  customNodes: {
+    list: 'custom-nodes:list',
+    save: 'custom-nodes:save',
+    remove: 'custom-nodes:remove'
+  },
   gameDev: {
     flows: 'game-dev:flows',
     saveFlow: 'game-dev:save-flow',

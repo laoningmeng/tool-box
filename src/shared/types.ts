@@ -296,6 +296,7 @@ export type GameFlowNodeType =
   | 'subflow'
   | 'delay'
   | 'preview'
+  | 'custom'
   | 'end'
 
 export interface GameFlowNodeConfig {
@@ -397,6 +398,9 @@ export interface GameFlowNodeConfig {
   previewFile?: string
   /** preview：运行到该节点时自动弹出预览窗口 */
   previewAutoOpen?: boolean
+  /** custom：自定义组件（AI 生成 / 手写）的 id 与显示名 */
+  customId?: string
+  customName?: string
 }
 
 export interface GameFlowNode {
@@ -1194,6 +1198,86 @@ export interface LlmApi {
   chat(input: LlmChatInput): Promise<LlmChatResult>
 }
 
+/* --------------------------- AI 流程助手 / 自定义组件 --------------------------- */
+
+/** 自定义组件（AI 生成或手动创建）：流程编辑器「自定义组件」分组里的节点 */
+export interface CustomFlowNode {
+  id: string
+  name: string
+  description: string
+  /** 运行时交给大模型的提示词模板（上游文本会拼在后面的「上游材料」里） */
+  prompt: string
+  color: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CustomNodeInput {
+  id?: string
+  name: string
+  description?: string
+  prompt: string
+  color?: string
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface AiAssistInput {
+  messages: AiChatMessage[]
+}
+
+/** AI 生成流程时给出的节点草案（type 用组件类型 id，config 只填关键项） */
+export interface AiFlowDraftNode {
+  type: GameFlowNodeType
+  title?: string
+  config?: Record<string, unknown>
+}
+
+export interface AiFlowDraftEdge {
+  /** 节点在 nodes 数组里的下标 */
+  from: number
+  to: number
+  fromPort?: string
+  toPort?: string
+}
+
+export interface AiFlowDraft {
+  name: string
+  description?: string
+  nodes: AiFlowDraftNode[]
+  edges: AiFlowDraftEdge[]
+}
+
+export interface AiCustomNodeDraft {
+  name: string
+  description?: string
+  prompt: string
+  color?: string
+}
+
+export interface AiAssistResult {
+  ok: boolean
+  /** 去掉 JSON 指令后的对话正文（Markdown） */
+  reply: string
+  flow?: AiFlowDraft
+  node?: AiCustomNodeDraft
+  model?: string
+  error?: string
+}
+
+export interface AiApi {
+  assist(input: AiAssistInput): Promise<AiAssistResult>
+}
+
+export interface CustomNodesApi {
+  list(): Promise<CustomFlowNode[]>
+  save(input: CustomNodeInput): Promise<CustomFlowNode>
+  remove(id: string): Promise<{ ok: boolean }>
+}
+
 export interface ModelConfigStored {
   tripoApiKey: string
   meshyApiKey: string
@@ -1539,5 +1623,7 @@ export interface BridgeApi {
   agent: AgentApi
   gameDev: GameDevApi
   llm: LlmApi
+  ai: AiApi
+  customNodes: CustomNodesApi
   webhook: WebhookApi
 }

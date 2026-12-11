@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElNotification } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import {
   ArrowLeft,
   Close,
@@ -24,6 +24,7 @@ import type {
   WebhookEvent,
   WebhookStatus,
   ComfyWorkflow,
+  CustomFlowNode,
   GameFfmpegStatus,
   LlmConfigView,
   MediaItem,
@@ -166,7 +167,7 @@ const NODE_DEFS: NodeDef[] = [
     desc: '调用 DeepSeek 等大模型做生成/分析',
     group: '集成',
     outputs: [{ port: 'out', label: '下一步' }],
-    defaults: { model: 'deepseek-chat', system: '', task: '', temperature: 0.7 }
+    defaults: { model: 'deepseek-v4-flash', system: '', task: '', temperature: 0.7 }
   },
   {
     type: 'ocr',
@@ -277,6 +278,16 @@ const NODE_DEFS: NodeDef[] = [
     group: '工具',
     outputs: [{ port: 'out', label: '下一步' }],
     defaults: { previewSource: 'upstream', previewFile: '', previewAutoOpen: true }
+  },
+  {
+    // 自定义组件实例：具体名字 / 提示词来自「自定义组件」库（AI 助手生成或手写）
+    type: 'custom',
+    label: '自定义组件',
+    color: '#7c3aed',
+    desc: 'AI 生成的可复用节点：用大模型处理上游文本并输出结果',
+    group: '自定义',
+    outputs: [{ port: 'out', label: '下一步' }],
+    defaults: { customId: '', customName: '' }
   },
   {
     type: 'delay',
@@ -407,6 +418,13 @@ const previewDialogVisible = ref(false)
 const previewDialogNodeId = ref('')
 const previewActiveIndex = ref(0)
 const previewLoading = ref(false)
+/** 自定义组件库与运行结果 */
+const customNodes = ref<CustomFlowNode[]>([])
+const customResults = ref<Record<string, { text: string; model: string }>>({})
+const customDialogVisible = ref(false)
+const customDialogSaving = ref(false)
+const customDialogId = ref('')
+const customDraft = ref({ name: '', description: '', prompt: '', color: '#7c3aed' })
 /** OCR 任务预设（从本地模型后端拉，避免前端再抄一份提示词） */
 const ocrPresets = ref<Array<{ key: string; label: string; prompt: string }>>([])
 const ocrRuntimeState = ref('')
@@ -554,6 +572,105 @@ function makeNode(type: GameFlowNodeType, title?: string): GameFlowNode {
     x: 0,
     y: 0,
     config: { agentId: '', agentName: '', task: '', note: '', ...(def.defaults ?? {}) }
+  }
+}
+
+/* --------------------------- 自定义组件（AI 生成） --------------------------- */
+
+function customNodeOf(node: GameFlowNode): CustomFlowNode | undefined {
+  return customNodes.value.find((item) => item.id === node.config.customId)
+}
+
+/** 自定义节点用定义里的颜色，其它节点用组件类型色 */
+function nodeColor(node: GameFlowNode): string {
+  if (node.type === 'custom') return customNodeOf(node)?.color || typeDef(node.type).color
+  return typeDef(node.type).color
+}
+
+/** 节点卡片顶部显示的类型名 */
+function nodeTypeLabel(node: GameFlowNode): string {
+  return node.type === 'custom' ? '自定义组件' : typeDef(node.type).label
+}
+
+function addCustomNode(def: CustomFlowNode): void {
+  const offset = nodes.value.length * 36
+  const node = makeNode('custom', def.name)
+  node.config.customId = def.id
+  node.config.customName = def.name
+  node.x = Math.round(180 + (offset % 400) - NODE_W / 2)
+  node.y = Math.round(160 + (offset % 460) - NODE_H / 2)
+  nodes.value.push(node)
+  selectedId.value = node.id
+  sidebarTab.value = 'inspector'
+  markDirty()
+}
+
+function openCustomNodeEditor(node: GameFlowNode): void {
+  const def = customNodeOf(node)
+  if (!def) {
+    ElMessage.warning('这个自定义组件已经不在组件库里了：到「开发流程管理 → AI 助手」重新生成一个')
+    return
+  }
+  customDialogId.value = def.id
+  customDraft.value = {
+    name: def.name,
+    description: def.description,
+    prompt: def.prompt,
+    color: def.color
+  }
+  customDialogVisible.value = true
+}
+
+async function saveCustomNodeDefinition(): Promise<void> {
+  if (customDialogSaving.value) return
+  const name = customDraft.value.name.trim()
+  const prompt = customDraft.value.prompt.trim()
+  if (!name) {
+    ElMessage.warning('组件名不能为空')
+    return
+  }
+  if (!prompt) {
+    ElMessage.warning('提示词不能为空')
+    return
+  }
+  customDialogSaving.value = true
+  try {
+    const saved = await window.api.customNodes.save({
+      id: customDialogId.value,
+      name,
+      description: customDraft.value.description.trim(),
+      prompt,
+      color: customDraft.value.color
+    })
+    customNodes.value = customNodes.value.map((item) => (item.id === saved.id ? saved : item))
+    for (const item of nodes.value) {
+      if (item.config.customId === saved.id) item.config.customName = saved.name
+    }
+    customDialogVisible.value = false
+    ElMessage.success('组件已更新，用到它的节点会按新提示词运行')
+  } catch (error) {
+    ElMessage.error(`保存失败：${(error as Error).message}`)
+  } finally {
+    customDialogSaving.value = false
+  }
+}
+
+async function removeCustomNodeDefinition(node: GameFlowNode): Promise<void> {
+  const def = customNodeOf(node)
+  if (!def) return
+  try {
+    await ElMessageBox.confirm(
+      `删除组件「${def.name}」？已经放进流程里的节点会变成不可用（可以重新生成再替换）。`,
+      '删除自定义组件',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  const result = await window.api.customNodes.remove(def.id)
+  if (result.ok) {
+    customNodes.value = customNodes.value.filter((item) => item.id !== def.id)
+    ElMessage.success('已删除自定义组件')
   }
 }
 
@@ -1167,6 +1284,18 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
             : '（未设置输出目录）'
       }
     }
+    case 'custom': {
+      const def = customNodeOf(node)
+      const result = customResults.value[node.id]
+      return {
+        title: def?.name || node.config.customName || '自定义组件',
+        sub: !def
+          ? '（组件已删除，去 AI 助手重新生成）'
+          : result
+            ? `已输出 ${result.text.length} 字`
+            : def.description || '运行到大模型处理上游文本'
+      }
+    }
     case 'preview': {
       const result = previewResults.value[node.id]
       if (result?.items.length) {
@@ -1202,7 +1331,7 @@ function nodeSummary(node: GameFlowNode): { title: string; sub: string } {
       }
     case 'llm':
       return {
-        title: config.model || 'deepseek-chat',
+        title: config.model || 'deepseek-v4-flash',
         sub: config.task || '（没有提示词）'
       }
     case 'ocr': {
@@ -1321,13 +1450,14 @@ async function loadSideData(): Promise<void> {
   window.api.gameDev.ffmpegStatus().then((status) => {
     ffmpegStatus.value = status
   })
-  const [taskList, agentList, workflowList, llmView, mediaList, flowList] = await Promise.all([
+  const [taskList, agentList, workflowList, llmView, mediaList, flowList, customNodeList] = await Promise.all([
     window.api.gameDev.listTasks(),
     window.api.agent.list(),
     window.api.comfy.workflows(),
     window.api.llm.config(),
     window.api.media.list(),
-    window.api.gameDev.listFlows()
+    window.api.gameDev.listFlows(),
+    window.api.customNodes.list()
   ])
   tasks.value = taskList
   agents.value = agentList
@@ -1335,6 +1465,7 @@ async function loadSideData(): Promise<void> {
   llmConfig.value = llmView
   mediaItems.value = mediaList
   allFlows.value = flowList
+  customNodes.value = customNodeList
 }
 
 /* ------------------------------ 运行引擎 ------------------------------ */
@@ -2164,6 +2295,13 @@ async function collectPreviewItems(node: GameFlowNode, ctx?: RunContext): Promis
         }
         break
       }
+      case 'custom': {
+        const result = customResults.value[source.id]
+        if (result?.text) {
+          add({ name: `${source.title}.md`, path: '', kind: 'markdown', text: result.text })
+        }
+        break
+      }
       case 'image': {
         const kind = source.config.imageKind ?? 'media'
         const ref = (source.config.imageRef ?? '').trim()
@@ -2220,6 +2358,42 @@ async function loadPreviewItems(node: GameFlowNode, ctx?: RunContext): Promise<P
     return item ? [item] : []
   }
   return collectPreviewItems(node, ctx)
+}
+
+/** 自定义组件：把上游文本交给组件定义里的大模型指令处理 */
+async function runCustomNode(node: GameFlowNode, ctx?: RunContext): Promise<void> {
+  const def = customNodeOf(node)
+  if (!def) {
+    runLog.value.push('  ✗ 自定义组件不存在（可能已被删除）：到「开发流程管理 → AI 助手」重新生成一个')
+    return
+  }
+  const items = await collectPreviewItems(node, ctx)
+  const materials = items.filter((item) => item.kind !== 'image' && (item.text ?? '').trim())
+  runLog.value.push(`  · 组件「${def.name}」· 上游文本 ${materials.length} 段`)
+  const context = materials.map((item) => `### ${item.name}\n\n${item.text}`).join('\n\n')
+  const prompt = context ? `${def.prompt}\n\n--- 上游材料 ---\n${context}` : def.prompt
+  try {
+    const result = await window.api.llm.chat({
+      prompt,
+      system: '你是流程里的自定义组件：按指令处理输入，直接输出结果，不要寒暄、不要解释。',
+      temperature: 0.3
+    })
+    if (!result.ok) {
+      const hint =
+        result.error === '返回内容为空'
+          ? '返回内容为空：这个组件多半需要上游文本，检查是否连了 OCR / LLM / 文件节点，或把提示词写得更自包含'
+          : result.error || '调用失败'
+      runLog.value.push(`  ✗ ${hint}`)
+      return
+    }
+    customResults.value = {
+      ...customResults.value,
+      [node.id]: { text: result.content, model: result.model || '' }
+    }
+    runLog.value.push(`  ✓ 输出 ${result.content.length} 字（${result.model || '默认模型'}）`)
+  } catch (error) {
+    runLog.value.push(`  ✗ ${(error as Error).message}`)
+  }
 }
 
 async function runPreviewNode(node: GameFlowNode, ctx?: RunContext): Promise<void> {
@@ -2397,11 +2571,11 @@ async function runLlmNode(node: GameFlowNode): Promise<void> {
     runLog.value.push('  ✗ LLM：没有提示词')
     return
   }
-  runLog.value.push(`  → ${node.config.model || 'deepseek-chat'} 调用中…`)
+  runLog.value.push(`  → ${node.config.model || 'deepseek-v4-flash'} 调用中…`)
   const result = await window.api.llm.chat({
     prompt,
     system: node.config.system || '',
-    model: node.config.model || 'deepseek-chat',
+    model: node.config.model || 'deepseek-v4-flash',
     temperature: node.config.temperature ?? 0.7
   })
   if (!result.ok) {
@@ -2849,6 +3023,9 @@ async function runNode(node: GameFlowNode, depth: number, ctx?: RunContext): Pro
     case 'preview':
       await runPreviewNode(node, ctx)
       break
+    case 'custom':
+      await runCustomNode(node, ctx)
+      break
     case 'video': {
       runLog.value.push(
         `  · 视频节点：${node.config.videoName || node.config.videoRef || '（未选择）'}`
@@ -2937,6 +3114,7 @@ async function runFlow(initialLog: string | Event = ''): Promise<void> {
   ocrResults.value = {}
   llmResults.value = {}
   previewResults.value = {}
+  customResults.value = {}
   try {
     if (dirty.value) {
       const saved = await save()
@@ -3212,6 +3390,25 @@ onBeforeUnmount(() => {
               <el-icon><Plus /></el-icon>
             </button>
           </template>
+          <template v-if="customNodes.length">
+            <div class="palette-group palette-group--custom">自定义组件</div>
+            <button
+              v-for="def in customNodes"
+              :key="def.id"
+              type="button"
+              class="palette-item"
+              :style="{ '--node-color': def.color }"
+              :title="`${def.name} · ${def.description || '大模型处理上游文本'}（点击添加，或拖到画布）`"
+              @click="addCustomNode(def)"
+            >
+              <span class="palette-item__dot" />
+              <span class="palette-item__text">
+                <strong>{{ def.name }}</strong>
+                <span>{{ def.description || '自定义组件' }}</span>
+              </span>
+              <el-icon><Plus /></el-icon>
+            </button>
+          </template>
           <p class="palette-hint">
             点组件或拖到画布上添加（数字键 1~9 快速添加）；拖节点标题栏移动；从右侧圆点连线；
             选中节点用方向键微调、Delete 删除；无限画布：滚轮缩放、空格 + 拖动平移，节点可放到任意位置。
@@ -3297,14 +3494,14 @@ onBeforeUnmount(() => {
                 top: `${node.y}px`,
                 width: `${nodeWidth(node)}px`,
                 height: `${nodeHeight(node)}px`,
-                '--node-color': typeDef(node.type).color
+                '--node-color': nodeColor(node)
               }"
               @pointermove="onCanvasPointerMove"
               @pointerup="onCanvasPointerUp"
               @click.stop="selectNode(node)"
             >
               <header class="node__head" @pointerdown="onNodePointerDown($event, node)">
-                <span class="node__type">{{ typeDef(node.type).label }}</span>
+                <span class="node__type">{{ nodeTypeLabel(node) }}</span>
                 <span class="node__title" :title="node.title">{{ node.title }}</span>
                 <span v-if="runningNodeId === node.id" class="node__run-badge">运行中</span>
               </header>
@@ -3920,6 +4117,42 @@ onBeforeUnmount(() => {
                   </p>
                 </template>
 
+                <template v-else-if="selectedNode.type === 'custom'">
+                  <template v-if="customNodeOf(selectedNode)">
+                    <el-form-item label="组件">
+                      <div class="custom-node-info">
+                        <strong>{{ customNodeOf(selectedNode)?.name }}</strong>
+                        <span class="text-muted">
+                          {{ customNodeOf(selectedNode)?.description || '自定义组件（大模型处理上游文本）' }}
+                        </span>
+                      </div>
+                    </el-form-item>
+                    <el-form-item label="提示词">
+                      <pre class="custom-node-prompt">{{ customNodeOf(selectedNode)?.prompt }}</pre>
+                    </el-form-item>
+                    <div class="custom-node-actions">
+                      <el-button size="small" @click="openCustomNodeEditor(selectedNode)">编辑组件</el-button>
+                      <el-button size="small" type="danger" plain @click="removeCustomNodeDefinition(selectedNode)">
+                        删除组件
+                      </el-button>
+                    </div>
+                    <div v-if="customResults[selectedNode.id]" class="preview-result">
+                      <div class="preview-result__head">
+                        <strong>最近输出 · {{ customResults[selectedNode.id].text.length }} 字</strong>
+                        <span class="text-muted">{{ customResults[selectedNode.id].model }}</span>
+                      </div>
+                      <pre class="custom-node-prompt">{{ customResults[selectedNode.id].text }}</pre>
+                    </div>
+                    <p v-else class="agent-hint">
+                      运行到该节点时，会把上游的文本 / OCR / 大模型结果作为「上游材料」，按上面的提示词交给大模型处理；
+                      输出可以再接「结果预览」或下一个自定义组件。
+                    </p>
+                  </template>
+                  <p v-else class="agent-hint">
+                    这个自定义组件已经不在组件库里了（可能被删除）。到「开发流程管理 → AI 助手」重新生成一个，再放回流程里。
+                  </p>
+                </template>
+
                 <template v-else-if="selectedNode.type === 'preview'">
                   <el-form-item label="预览来源">
                     <el-radio-group
@@ -4090,7 +4323,7 @@ onBeforeUnmount(() => {
                   </el-form-item>
                   <el-form-item label="模型">
                     <el-select
-                      :model-value="selectedNode.config.model || 'deepseek-chat'"
+                      :model-value="selectedNode.config.model || 'deepseek-v4-flash'"
                       @update:model-value="
                         (value: string) => {
                           selectedNode!.config.model = value
@@ -4688,6 +4921,41 @@ onBeforeUnmount(() => {
       <el-empty v-else description="还没有可预览的图片" :image-size="60" />
       <template #footer>
         <el-button @click="savePreviewVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="customDialogVisible"
+      title="编辑自定义组件"
+      width="560px"
+      append-to-body
+      destroy-on-close
+    >
+      <el-form label-width="72px">
+        <el-form-item label="名称">
+          <el-input v-model="customDraft.name" maxlength="40" show-word-limit />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="customDraft.description" maxlength="200" placeholder="一句话说明这个组件做什么" />
+        </el-form-item>
+        <el-form-item label="颜色">
+          <el-color-picker v-model="customDraft.color" />
+        </el-form-item>
+        <el-form-item label="提示词">
+          <el-input
+            v-model="customDraft.prompt"
+            type="textarea"
+            :rows="8"
+            resize="vertical"
+            placeholder="告诉大模型怎么处理上游材料：输入是什么、要输出什么格式"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="customDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="customDialogSaving" @click="saveCustomNodeDefinition">
+          保存
+        </el-button>
       </template>
     </el-dialog>
 
@@ -6321,6 +6589,50 @@ onBeforeUnmount(() => {
 .preview-md th {
   background: var(--bg-subtle);
   font-weight: 600;
+}
+
+/* 自定义组件（AI 生成）：配置面板 */
+.custom-node-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.custom-node-info strong {
+  font-size: 12.5px;
+}
+
+.custom-node-info .text-muted {
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.custom-node-prompt {
+  margin: 0;
+  width: 100%;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text-secondary);
+}
+
+.custom-node-actions {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.palette-group--custom {
+  color: var(--accent);
 }
 
 @media (max-width: 1200px) {

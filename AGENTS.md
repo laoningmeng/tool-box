@@ -59,3 +59,11 @@ npm run setup:ocr  # 本地大模型推理依赖（torch/transformers，装在 r
 - 「启动 CLI」「复制启动命令」和后台派发任务都会带上这些参数；新增 Agent 时同时补 `DEFINITIONS`、`agentTuning`、`buildAgentArgs` 和前端 `AGENT_META`
 - 默认值写在 `src/shared/seed.ts` 的 `defaultAgentSettings`（Claude Code：DeepSeek 渠道 + `deepseek-v4-flash`；OpenCode：Opus 5.5 + Low），老库启动时按 id 合并、库里已有的以库里为准
 - Skills 面板是**只读**的：`src/main/services/agents.ts` 的 `listAgentSkills` 扫 `DEFINITIONS[].skillCandidates`，解析 SKILL.md 的 YAML frontmatter；skill 目录大量是 junction / 符号链接，判断目录必须 `statSync`（`Dirent.isDirectory()` 对链接返回 false），并按 `realpath` 去重
+
+## AI 流程助手 / 自定义组件
+
+- 入口：`开发流程管理 → AI 助手`（`views/gamedev/flows.vue` 右侧抽屉），聊天、生成流程草案、生成自定义组件
+- 主进程在 `src/main/services/ai-assistant.ts`：系统提示词里带「组件目录 + 现有流程」，模型要搭流程/造组件时按约定输出 ```json 指令块，服务端解析成 `AiFlowDraft` / `AiCustomNodeDraft` 再返回；落库由渲染层调 `saveFlow` / `customNodes.save`，不绕过校验
+- 自定义组件：`db.customNodes`（`services/custom-nodes.ts`），节点类型 `custom` 只存 `customId/customName`，提示词从组件库取；运行时把上游文本拼到 `--- 上游材料 ---` 后面交给 `llm.chat`，输出可接「结果预览」或下一个自定义组件
+- LLM 配置统一在 `系统设置 → AI 助手`（`views/settings/components/AiPanel.vue`）：`db.llmConfig`（apiKey 用 safeStorage 加密），默认模型 `deepseek-v4-flash`；AI 助手、LLM 节点、自定义组件共用这一份 Key
+- 新增节点类型时别忘了三处：`shared/types.ts` 的 `GameFlowNodeType` + 配置字段、`main/services/gamedev.ts` 的 `normalizeFlow` 白名单、`editor.vue` 的 `NODE_DEFS` / `nodeSummary` / `runNode`

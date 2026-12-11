@@ -3,11 +3,13 @@ import { computed, ref } from 'vue'
 import {
   Files,
   InfoFilled,
+  MagicStick,
   Monitor,
   Setting
 } from '@element-plus/icons-vue'
 import GeneralPanel from './components/GeneralPanel.vue'
 import AppearancePanel from './components/AppearancePanel.vue'
+import AiPanel from './components/AiPanel.vue'
 import StoragePanel from './components/StoragePanel.vue'
 import AboutPanel from './components/AboutPanel.vue'
 import { useAppStore } from '@renderer/stores/app'
@@ -17,7 +19,7 @@ import { useAppStore } from '@renderer/stores/app'
  * 每个面板自己维护草稿与保存按钮，新增分栏只需在 tabs 里加一项。
  */
 
-type TabKey = 'general' | 'appearance' | 'storage' | 'about'
+type TabKey = 'general' | 'appearance' | 'ai' | 'storage' | 'about'
 
 const appStore = useAppStore()
 const active = ref<TabKey>('general')
@@ -25,6 +27,7 @@ const active = ref<TabKey>('general')
 const tabs = computed(() => [
   { key: 'general' as TabKey, label: '基础设置', caption: '名称 · 语言 · 启动', icon: Setting },
   { key: 'appearance' as TabKey, label: '外观设置', caption: '主题 · 色板 · 布局', icon: Monitor },
+  { key: 'ai' as TabKey, label: 'AI 助手', caption: 'Key · 模型 · 连接', icon: MagicStick },
   { key: 'storage' as TabKey, label: '存储与数据', caption: '目录 · 备份 · 迁移', icon: Files },
   { key: 'about' as TabKey, label: '关于系统', caption: '版本 · 环境 · 日志', icon: InfoFilled }
 ])
@@ -69,6 +72,7 @@ function handleReload(): void {
       <div class="settings__content">
         <GeneralPanel v-if="active === 'general'" />
         <AppearancePanel v-else-if="active === 'appearance'" />
+        <AiPanel v-else-if="active === 'ai'" />
         <StoragePanel v-else-if="active === 'storage'" @reload="handleReload" />
         <AboutPanel v-else />
       </div>

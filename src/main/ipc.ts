@@ -79,6 +79,8 @@ import { pushToDshChat } from './services/dsh-chat'
 import { runHttpRequest } from './services/gamedev-http'
 import { runRemoteComfy } from './services/gamedev-comfy'
 import { getLlmConfigView, llmChat, saveLlmConfig } from './services/llm'
+import { aiAssist } from './services/ai-assistant'
+import { listCustomNodes, removeCustomNode, saveCustomNode } from './services/custom-nodes'
 import { listImageFiles, pickImage, resolveImage, saveImage, saveImageTo } from './services/gamedev-images'
 import { copyFiles, pickFiles, pickPreviewFile, readPreviewFile, saveTextTo } from './services/gamedev-files'
 import { pickVideo, resolveVideo, saveVideo, saveVideoTo } from './services/gamedev-videos'
@@ -142,6 +144,8 @@ import type {
   AgentTaskStatus,
   AgentRunInput,
   AgentRunSettings,
+  AiAssistInput,
+  CustomNodeInput,
   GameComfyRunInput,
   GameHttpRequestInput,
   GameFileCopyInput,
@@ -460,6 +464,10 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.llm.config, () => getLlmConfigView())
   ipcMain.handle(IPC.llm.saveConfig, (_event, input: LlmConfigInput) => saveLlmConfig(input))
   ipcMain.handle(IPC.llm.chat, (_event, input: LlmChatInput) => llmChat(input))
+  ipcMain.handle(IPC.ai.assist, (_event, input: AiAssistInput) => aiAssist(input))
+  ipcMain.handle(IPC.customNodes.list, () => listCustomNodes())
+  ipcMain.handle(IPC.customNodes.save, (_event, input: CustomNodeInput) => saveCustomNode(input))
+  ipcMain.handle(IPC.customNodes.remove, (_event, id: string) => removeCustomNode(id))
   ipcMain.handle(IPC.gameDev.flows, () => listGameFlows())
   ipcMain.handle(IPC.gameDev.saveFlow, (_event, flow: GameFlow) => saveGameFlow(flow))
   ipcMain.handle(IPC.gameDev.flowHistory, (_event, id: string) => listFlowHistory(id))

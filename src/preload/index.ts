@@ -30,6 +30,10 @@ import type {
   AgentTaskInput,
   AgentTaskStatus,
   AgentRunInput,
+  AiAssistInput,
+  AiAssistResult,
+  CustomFlowNode,
+  CustomNodeInput,
   GameFlow,
   GameComfyRunInput,
   GameComfyRunResult,
@@ -261,6 +265,16 @@ const api: BridgeApi = {
     saveConfig: (input: LlmConfigInput): Promise<LlmConfigView> =>
       ipcRenderer.invoke(IPC.llm.saveConfig, input),
     chat: (input: LlmChatInput): Promise<LlmChatResult> => ipcRenderer.invoke(IPC.llm.chat, input)
+  },
+  ai: {
+    assist: (input: AiAssistInput): Promise<AiAssistResult> =>
+      ipcRenderer.invoke(IPC.ai.assist, input)
+  },
+  customNodes: {
+    list: (): Promise<CustomFlowNode[]> => ipcRenderer.invoke(IPC.customNodes.list),
+    save: (input: CustomNodeInput): Promise<CustomFlowNode> =>
+      ipcRenderer.invoke(IPC.customNodes.save, input),
+    remove: (id: string): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.customNodes.remove, id)
   },
   gameDev: {
     listFlows: (): Promise<GameFlow[]> => ipcRenderer.invoke(IPC.gameDev.flows),

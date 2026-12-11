@@ -9,6 +9,7 @@ import type {
   LocalModelConfigPatch,
   LocalModelConfigStored,
   ComfyWorkflow,
+  CustomFlowNode,
   GameFlow,
   ModelAsset,
   MediaBatch,
@@ -53,6 +54,8 @@ export interface Database {
   deletedMediaKeys: string[]
   /** 游戏开发流程 */
   gameFlows: GameFlow[]
+  /** AI 生成 / 手写的自定义组件（流程编辑器「自定义组件」分组） */
+  customNodes: CustomFlowNode[]
   /** 派发给 Agent 的任务 */
   agentTasks: AgentTask[]
   /** LLM 大模型配置 */
@@ -152,9 +155,10 @@ function seedDatabase(): Database {
     deletedMediaKeys: [],
     mediaBatches: [],
     gameFlows: [],
+    customNodes: [],
     agentTasks: [],
     flowHistory: {},
-    llmConfig: { apiKey: '', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' }
+    llmConfig: { apiKey: '', baseUrl: 'https://api.deepseek.com', model: 'deepseek-v4-flash' }
   }
 }
 
@@ -237,14 +241,19 @@ function mergeDefaults(raw: Partial<Database>): Database {
     deletedMediaKeys: Array.isArray(raw.deletedMediaKeys) ? raw.deletedMediaKeys : [],
     mediaBatches: Array.isArray(raw.mediaBatches) ? (raw.mediaBatches as MediaBatch[]) : [],
     gameFlows: Array.isArray(raw.gameFlows) ? (raw.gameFlows as GameFlow[]) : [],
+    customNodes: Array.isArray(raw.customNodes) ? (raw.customNodes as CustomFlowNode[]) : [],
     agentTasks: Array.isArray(raw.agentTasks) ? (raw.agentTasks as AgentTask[]) : [],
     flowHistory: (raw.flowHistory as Record<string, GameFlow[]>) ?? {},
-    llmConfig: {
-      apiKey: '',
-      baseUrl: 'https://api.deepseek.com',
-      model: 'deepseek-chat',
-      ...((raw.llmConfig as Record<string, unknown> | undefined) ?? {})
-    } as LlmConfigStored
+    // LLM / AI 助手配置：老库里留着的 deepseek-chat 是旧默认值，统一迁到 DeepSeek V4 Flash
+    llmConfig: (() => {
+      const stored = (raw.llmConfig as Partial<LlmConfigStored> | undefined) ?? {}
+      const model = stored.model && stored.model !== 'deepseek-chat' ? stored.model : 'deepseek-v4-flash'
+      return {
+        apiKey: String(stored.apiKey ?? ''),
+        baseUrl: String(stored.baseUrl || 'https://api.deepseek.com'),
+        model
+      }
+    })(),
   }
 }
 
