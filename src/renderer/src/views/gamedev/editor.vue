@@ -15,6 +15,7 @@ import {
   MagicStick,
   Plus,
   Promotion,
+  VideoPause,
   VideoPlay,
   View
 } from '@element-plus/icons-vue'
@@ -347,6 +348,12 @@ const saving = ref(false)
 const running = ref(false)
 /** 当前正在执行的节点 id（运行中发光高亮） */
 const runningNodeId = ref('')
+/** 终止请求：置位后不再执行后续节点，可取消的等待 / ComfyUI 任务立刻收手 */
+const stopRequested = ref(false)
+/** 正在终止：等当前节点收尾，按钮转圈 */
+const stopping = ref(false)
+/** 本次运行中在跑的 ComfyUI 任务 id，终止时逐个取消 */
+const activeComfyJobs = new Set<string>()
 const sidebarTab = ref<'inspector' | 'tasks'>('inspector')
 const tasks = ref<AgentTask[]>([])
 const agents = ref<AgentInfo[]>([])
@@ -1924,6 +1931,7 @@ async function runBatchComfyNode(node: GameFlowNode, ctx?: RunContext): Promise<
   const delay = Math.max(0, Math.min(10000, cfg.batchDelayMs ?? 300))
   const timeoutMs = Math.max(10000, Math.min(1800000, (cfg.batchTimeoutSec ?? 240) * 1000))
   for (let index = 0; index < targets.length; index += 1) {
+    if (stopRequested.value) break
     const frame = targets[index]
     const label = `[${index + 1}/${targets.length}] ${frame.name}`
     runLog.value.push(`  → ${label} 上传中…`)
@@ -1935,11 +1943,12 @@ async function runBatchComfyNode(node: GameFlowNode, ctx?: RunContext): Promise<
         workflowId,
         inputs: { images: [uploaded.name] }
       })
+      activeComfyJobs.add(jobId)
       const deadline = Date.now() + timeoutMs
       let finished = false
       let lastProgress = -1
       while (Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 1200))
+        if (!(await sleepUnlessStopped(1200))) break
         const job = await window.api.comfy.job(jobId)
         if (!job) continue
         const percent = Math.round((job.progress ?? 0) * 100)
@@ -1979,11 +1988,17 @@ async function runBatchComfyNode(node: GameFlowNode, ctx?: RunContext): Promise<
           break
         }
         if (job.status === 'failed' || job.status === 'canceled') {
+          if (stopRequested.value) break
           throw new Error(job.message || job.status)
         }
       }
+      activeComfyJobs.delete(jobId)
       if (!finished) {
         await window.api.comfy.cancel(jobId).catch(() => null)
+        if (stopRequested.value) {
+          runLog.value.push('    ⏹ 已终止，该任务已取消')
+          break
+        }
         throw new Error('等待 ComfyUI 超时（已取消该任务）')
       }
     } catch (error) {
@@ -1994,9 +2009,13 @@ async function runBatchComfyNode(node: GameFlowNode, ctx?: RunContext): Promise<
       ...batchProgress.value,
       [node.id]: { done, total: targets.length, failed }
     }
-    if (delay > 0 && index < targets.length - 1) await new Promise((resolve) => setTimeout(resolve, delay))
+    if (delay > 0 && index < targets.length - 1 && !(await sleepUnlessStopped(delay))) break
   }
-  runLog.value.push(`  ${failed ? '⚠' : '✓'} 批量处理结束：成功 ${done} / 共 ${targets.length}${failed ? `，失败 ${failed}` : ''}`)
+  if (stopRequested.value) {
+    runLog.value.push(`  ⏹ 已终止：本次处理到 ${done} / ${targets.length}${failed ? `，失败 ${failed}` : ''}`)
+  } else {
+    runLog.value.push(`  ${failed ? '⚠' : '✓'} 批量处理结束：成功 ${done} / 共 ${targets.length}${failed ? `，失败 ${failed}` : ''}`)
+  }
 }
 
 async function pickFramesVideo(node: GameFlowNode): Promise<void> {
@@ -2904,21 +2923,32 @@ async function runComfyNode(node: GameFlowNode, ctx?: RunContext): Promise<void>
       workflowId,
       inputs: images.length ? { prompt, images } : { prompt }
     })
-    const deadline = Date.now() + 240000
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 1500))
-      const job = await window.api.comfy.job(jobId)
-      if (!job) break
-      if (job.status === 'success') {
-        runLog.value.push(`  ✓ 生成完成：${(job.outputs ?? []).map((item) => item.filename).join(', ') || '无输出'}`)
-        return
+    activeComfyJobs.add(jobId)
+    try {
+      const deadline = Date.now() + 240000
+      while (Date.now() < deadline) {
+        if (!(await sleepUnlessStopped(1500))) {
+          await window.api.comfy.cancel(jobId).catch(() => null)
+          runLog.value.push('  ⏹ 已终止，ComfyUI 任务已取消')
+          return
+        }
+        const job = await window.api.comfy.job(jobId)
+        if (!job) break
+        if (job.status === 'success') {
+          runLog.value.push(`  ✓ 生成完成：${(job.outputs ?? []).map((item) => item.filename).join(', ') || '无输出'}`)
+          return
+        }
+        if (job.status === 'failed' || job.status === 'canceled') {
+          runLog.value.push(
+            stopRequested.value ? '  ⏹ 已终止，ComfyUI 任务已取消' : `  ✗ 任务失败：${job.message || job.status}`
+          )
+          return
+        }
       }
-      if (job.status === 'failed' || job.status === 'canceled') {
-        runLog.value.push(`  ✗ 任务失败：${job.message || job.status}`)
-        return
-      }
+      runLog.value.push(stopRequested.value ? '  ⏹ 已终止' : '  ✗ 等待本地 ComfyUI 超时')
+    } finally {
+      activeComfyJobs.delete(jobId)
     }
-    runLog.value.push('  ✗ 等待本地 ComfyUI 超时')
   } catch (error) {
     runLog.value.push(`  ✗ ${(error as Error).message}`)
   }
@@ -2979,6 +3009,8 @@ async function runSubflowNode(node: GameFlowNode, depth: number, ctx?: RunContex
 }
 
 async function runNode(node: GameFlowNode, depth: number, ctx?: RunContext): Promise<void> {
+  /* 每个节点边界都是终止点：终止后整条链（含循环体 / 分支 / 子流程）直接断掉 */
+  if (stopRequested.value) return
   if (depth > 60) {
     runLog.value.push('  ⚠ 流程太深，停止执行')
     return
@@ -3053,8 +3085,11 @@ async function runNode(node: GameFlowNode, depth: number, ctx?: RunContext): Pro
       runLog.value.push(`  · 图片节点：${node.config.imageName || node.config.imageRef || '（未选择）'}（可在右侧预览 / 保存）`)
       break
     case 'delay':
-      await new Promise((resolve) => setTimeout(resolve, Math.min(node.config.delayMs ?? 1000, 5000)))
-      runLog.value.push(`  · 已等待 ${node.config.delayMs ?? 1000}ms`)
+      if (await sleepUnlessStopped(Math.min(node.config.delayMs ?? 1000, 5000))) {
+        runLog.value.push(`  · 已等待 ${node.config.delayMs ?? 1000}ms`)
+      } else {
+        runLog.value.push('  ⏹ 等待被终止')
+      }
       break
     case 'condition': {
       const branch = node.config.simulatedBranch ?? 'true'
@@ -3102,6 +3137,31 @@ async function runNode(node: GameFlowNode, depth: number, ctx?: RunContext): Pro
   }
 }
 
+/**
+ * 可被「终止」打断的等待：返回 false 表示期间收到了终止请求。
+ * 运行引擎里所有轮询 / 延时都走它，点击终止后最多约 120ms 就能收手。
+ */
+async function sleepUnlessStopped(ms: number): Promise<boolean> {
+  const deadline = Date.now() + Math.max(0, ms)
+  for (;;) {
+    if (stopRequested.value) return false
+    const left = deadline - Date.now()
+    if (left <= 0) return true
+    await new Promise((resolve) => setTimeout(resolve, Math.min(120, left)))
+  }
+}
+
+/** 终止本次运行：不再调度后续节点，并取消在跑的 ComfyUI 任务 */
+function stopRun(): void {
+  if (!running.value || stopRequested.value) return
+  stopRequested.value = true
+  stopping.value = true
+  runLog.value.push('⏹ 收到终止请求：后续节点不再执行，正在取消可取消的任务…')
+  for (const jobId of activeComfyJobs) {
+    void window.api.comfy.cancel(jobId).catch(() => null)
+  }
+}
+
 async function runFlow(initialLog: string | Event = ''): Promise<void> {
   const hint = typeof initialLog === 'string' ? initialLog : ''
   if (!nodes.value.length) {
@@ -3110,6 +3170,9 @@ async function runFlow(initialLog: string | Event = ''): Promise<void> {
   }
   running.value = true
   runningNodeId.value = ''
+  stopRequested.value = false
+  stopping.value = false
+  activeComfyJobs.clear()
   runLog.value = hint ? [hint] : []
   ocrResults.value = {}
   llmResults.value = {}
@@ -3128,12 +3191,22 @@ async function runFlow(initialLog: string | Event = ''): Promise<void> {
       return
     }
     await runNode(start, 0)
+    if (stopRequested.value) {
+      runLog.value.push('⏹ 已终止：后续节点没有执行')
+      // 切到「任务」页，让终止日志直接可见
+      sidebarTab.value = 'tasks'
+      ElMessage.info('已终止流程')
+      return
+    }
     runLog.value.push('— 流程跑完 —')
     sidebarTab.value = 'tasks'
     ElMessage.success('流程运行完成')
   } finally {
     running.value = false
     runningNodeId.value = ''
+    stopRequested.value = false
+    stopping.value = false
+    activeComfyJobs.clear()
   }
 }
 
@@ -3343,6 +3416,14 @@ onBeforeUnmount(() => {
         <el-button :icon="MagicStick" @click="autoLayout">自动整理</el-button>
         <el-button :loading="saving" @click="save">保存</el-button>
         <el-button type="primary" :icon="VideoPlay" :loading="running" @click="runFlow()">运行流程</el-button>
+        <el-button
+          :icon="VideoPause"
+          :disabled="!running"
+          :loading="stopping"
+          title="终止本次运行：不再执行后续节点，并取消在跑的 ComfyUI 任务"
+          @click="stopRun()"
+          >终止</el-button
+        >
         <el-button :icon="FullScreen" @click="toggleImmersive">全屏</el-button>
       </div>
     </header>
@@ -3352,6 +3433,9 @@ onBeforeUnmount(() => {
       <el-button size="small" :icon="MagicStick" @click="autoLayout">自动整理</el-button>
       <el-button size="small" :loading="saving" @click="save">保存</el-button>
       <el-button size="small" type="primary" :icon="VideoPlay" :loading="running" @click="runFlow()">运行流程</el-button>
+      <el-button size="small" :icon="VideoPause" :disabled="!running" :loading="stopping" title="终止本次运行" @click="stopRun()"
+        >终止</el-button
+      >
       <el-button size="small" :icon="FullScreen" @click="toggleImmersive">退出全屏（Esc）</el-button>
     </div>
 
